@@ -242,33 +242,7 @@ func (ip *infoPane) renderSummary() string {
 }
 
 func (ip *infoPane) Update(msg tea.Msg) tea.Cmd {
-	var cmd tea.Cmd
-	switch msg := msg.(type) {
-	case tea.KeyMsg:
-		switch msg.String() {
-		case "j", "down":
-			ip.viewport.ScrollDown(1)
-		case "k", "up":
-			ip.viewport.ScrollUp(1)
-		case "ctrl+d":
-			ip.viewport.HalfPageDown()
-		case "ctrl+u":
-			ip.viewport.HalfPageUp()
-		case "pgdown":
-			ip.viewport.PageDown()
-		case "pgup":
-			ip.viewport.PageUp()
-		case "G":
-			ip.viewport.GotoBottom()
-		case "g":
-			ip.viewport.GotoTop()
-		default:
-			ip.viewport, cmd = ip.viewport.Update(msg)
-		}
-	default:
-		ip.viewport, cmd = ip.viewport.Update(msg)
-	}
-	return cmd
+	return updateScroll(&ip.viewport, msg)
 }
 
 func (ip *infoPane) View(focused bool) string {

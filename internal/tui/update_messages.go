@@ -210,80 +210,42 @@ func (m *Model) updateFileContent(msg FileContentMsg) {
 	m.contentPane.SetContent(name, msg.Content)
 }
 
-func (m *Model) updateContentOneLine(msg ContentOneLineMsg) {
+// applyDerived routes an on-demand view's result to its setter.
+func (m *Model) applyDerived(path, text string, err error, set, setErr func(string)) {
 	// Ignore stale results.
-	if msg.Path == "" || msg.Path != m.selectedFile {
+	if path == "" || path != m.selectedFile {
 		return
 	}
+	if err != nil {
+		setErr(err.Error())
+		return
+	}
+	set(text)
+}
 
-	if msg.Err != nil {
-		m.contentPane.SetOneLineError(msg.Err.Error())
-		return
-	}
-	m.contentPane.SetOneLineWithMeta(msg.Text, msg.AlreadySingleLine)
+func (m *Model) updateContentOneLine(msg ContentOneLineMsg) {
+	set := func(text string) { m.contentPane.SetOneLineWithMeta(text, msg.AlreadySingleLine) }
+	m.applyDerived(msg.Path, msg.Text, msg.Err, set, m.contentPane.SetOneLineError)
 }
 
 func (m *Model) updateContentBase64(msg ContentBase64Msg) {
-	// Ignore stale results.
-	if msg.Path == "" || msg.Path != m.selectedFile {
-		return
-	}
-
-	if msg.Err != nil {
-		m.contentPane.SetBase64Error(msg.Err.Error())
-		return
-	}
-	m.contentPane.SetBase64(msg.Text)
+	m.applyDerived(msg.Path, msg.Text, msg.Err, m.contentPane.SetBase64, m.contentPane.SetBase64Error)
 }
 
 func (m *Model) updateContentDERBase64(msg ContentDERBase64Msg) {
-	// Ignore stale results.
-	if msg.Path == "" || msg.Path != m.selectedFile {
-		return
-	}
-
-	if msg.Err != nil {
-		m.contentPane.SetDERBase64Error(msg.Err.Error())
-		return
-	}
-	m.contentPane.SetDERBase64(msg.Text)
+	m.applyDerived(msg.Path, msg.Text, msg.Err, m.contentPane.SetDERBase64, m.contentPane.SetDERBase64Error)
 }
 
 func (m *Model) updateContentPFXBase64(msg ContentPFXBase64Msg) {
-	// Ignore stale results.
-	if msg.Path == "" || msg.Path != m.selectedFile {
-		return
-	}
-
-	if msg.Err != nil {
-		m.contentPane.SetPFXBase64Error(msg.Err.Error())
-		return
-	}
-	m.contentPane.SetPFXBase64(msg.Text)
+	m.applyDerived(msg.Path, msg.Text, msg.Err, m.contentPane.SetPFXBase64, m.contentPane.SetPFXBase64Error)
 }
 
 func (m *Model) updateContentParsed(msg ContentParsedMsg) {
-	if msg.Path == "" || msg.Path != m.selectedFile {
-		return
-	}
-	if msg.Err != nil {
-		m.contentPane.SetParsedError(msg.Err.Error())
-		return
-	}
-	m.contentPane.SetParsed(msg.Text)
+	m.applyDerived(msg.Path, msg.Text, msg.Err, m.contentPane.SetParsed, m.contentPane.SetParsedError)
 }
 
 func (m *Model) updateContentModulus(msg ContentModulusMsg) {
-	// Ignore stale results.
-	if msg.Path == "" || msg.Path != m.selectedFile {
-		return
-	}
-
-	if msg.Err != nil {
-		m.contentPane.SetModulusError(msg.Err.Error())
-		return
-	}
-	m.contentPane.SetModulus(msg.Text)
+	m.applyDerived(msg.Path, msg.Text, msg.Err, m.contentPane.SetModulus, m.contentPane.SetModulusError)
 }
 
 func (m Model) updateCertSummary(msg CertSummaryMsg) (tea.Model, tea.Cmd) {
