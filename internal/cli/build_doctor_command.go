@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"encoding/json"
 	"fmt"
 	"os/exec"
 	"strings"
@@ -43,10 +42,7 @@ Works on macOS, Linux, and Windows/WSL2.`,
 			checks := runToolChecks()
 
 			if jsonOut {
-				enc := json.NewEncoder(cmd.OutOrStdout())
-				enc.SetEscapeHTML(false)
-				enc.SetIndent("", "  ")
-				return enc.Encode(checks)
+				return writeJSONIndent(cmd, checks)
 			}
 
 			fmt.Fprintln(outStdout)

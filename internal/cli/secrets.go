@@ -9,6 +9,45 @@ import (
 	"github.com/spf13/cobra"
 )
 
+// secretFlag is a secret that can be given inline (--name), on stdin
+// (--name-stdin), or from a file (--name-file).
+type secretFlag struct {
+	name  string
+	value string
+	stdin bool
+	file  string
+}
+
+// register adds the three flags. shorthand may be empty; what names the secret
+// in the stdin/file help text.
+func (s *secretFlag) register(cmd *cobra.Command, shorthand, usage, what string) {
+	cmd.Flags().StringVarP(&s.value, s.name, shorthand, "", usage)
+	cmd.Flags().BoolVar(&s.stdin, s.name+"-stdin", false, "Read "+what+" from stdin")
+	cmd.Flags().StringVar(&s.file, s.name+"-file", "", "Read "+what+" from file (use '-' for stdin)")
+}
+
+// load resolves the secret from whichever source was given into s.value.
+func (s *secretFlag) load(cmd *cobra.Command) error {
+	v, err := loadSecret(cmd, s.value, s.stdin, s.file, s.name, s.name+"-stdin", s.name+"-file")
+	if err != nil {
+		return err
+	}
+	s.value = v
+	return nil
+}
+
+// warnIfInline nudges the user when the secret was passed on the command line.
+func (s *secretFlag) warnIfInline() {
+	if strings.TrimSpace(s.value) != "" && !s.stdin && strings.TrimSpace(s.file) == "" {
+		warnInlineSecretFlag(s.name)
+	}
+}
+
+// fromStdin reports whether the secret will consume stdin.
+func (s *secretFlag) fromStdin() bool {
+	return s.stdin || strings.TrimSpace(s.file) == "-"
+}
+
 func loadSecret(cmd *cobra.Command, value string, fromStdin bool, fromFile string, valueFlag, stdinFlag, fileFlag string) (string, error) {
 	specified := 0
 	if strings.TrimSpace(value) != "" {

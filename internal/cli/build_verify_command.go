@@ -2,10 +2,8 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strconv"
-	"strings"
 
 	"github.com/nickromney/certconv/internal/cert"
 	"github.com/spf13/cobra"
@@ -42,15 +40,7 @@ func buildVerifyCommand(engine *cert.Engine, pathInput *pathInputOptions) *cobra
 			}
 
 			if jsonOut {
-				enc := json.NewEncoder(cmd.OutOrStdout())
-				enc.SetEscapeHTML(false)
-				if err := enc.Encode(result); err != nil {
-					return err
-				}
-				if !result.Valid {
-					return &ExitError{Code: 1, Silent: true}
-				}
-				return nil
+				return writeJSONVerdict(cmd, result, result.Valid)
 			}
 
 			if result.Valid {
@@ -73,9 +63,7 @@ func buildVerifyCommand(engine *cert.Engine, pathInput *pathInputOptions) *cobra
 }
 
 func buildMatchCommand(engine *cert.Engine, pathInput *pathInputOptions) *cobra.Command {
-	var keyPassword string
-	var keyPasswordStdin bool
-	var keyPasswordFile string
+	keyPassword := secretFlag{name: "key-password"}
 	var jsonOut bool
 	cmd := &cobra.Command{
 		Use:   "match CERT KEY",
@@ -88,15 +76,10 @@ func buildMatchCommand(engine *cert.Engine, pathInput *pathInputOptions) *cobra.
 			}
 			args = resolvedArgs
 
-			inlineProvided := strings.TrimSpace(keyPassword) != ""
-			pw, err := loadSecret(cmd, keyPassword, keyPasswordStdin, keyPasswordFile, "key-password", "key-password-stdin", "key-password-file")
-			if err != nil {
+			if err := keyPassword.load(cmd); err != nil {
 				return err
 			}
-			keyPassword = pw
-			if inlineProvided && strings.TrimSpace(keyPassword) != "" && !keyPasswordStdin && strings.TrimSpace(keyPasswordFile) == "" {
-				warnInlineSecretFlag("key-password")
-			}
+			keyPassword.warnIfInline()
 
 			certPath := resolvePath(args[0])
 			keyPath := resolvePath(args[1])
@@ -110,21 +93,13 @@ func buildMatchCommand(engine *cert.Engine, pathInput *pathInputOptions) *cobra.
 			if !jsonOut {
 				step("Checking if key matches certificate...")
 			}
-			result, err := engine.MatchKeyToCert(context.Background(), certPath, keyPath, keyPassword)
+			result, err := engine.MatchKeyToCert(context.Background(), certPath, keyPath, keyPassword.value)
 			if err != nil {
 				return err
 			}
 
 			if jsonOut {
-				enc := json.NewEncoder(cmd.OutOrStdout())
-				enc.SetEscapeHTML(false)
-				if err := enc.Encode(result); err != nil {
-					return err
-				}
-				if !result.Match {
-					return &ExitError{Code: 1, Silent: true}
-				}
-				return nil
+				return writeJSONVerdict(cmd, result, result.Match)
 			}
 
 			if result.Match {
@@ -135,9 +110,7 @@ func buildMatchCommand(engine *cert.Engine, pathInput *pathInputOptions) *cobra.
 			return fmt.Errorf("key mismatch")
 		},
 	}
-	cmd.Flags().StringVar(&keyPassword, "key-password", "", "Private key password (for encrypted keys)")
-	cmd.Flags().BoolVar(&keyPasswordStdin, "key-password-stdin", false, "Read private key password from stdin")
-	cmd.Flags().StringVar(&keyPasswordFile, "key-password-file", "", "Read private key password from file (use '-' for stdin)")
+	keyPassword.register(cmd, "", "Private key password (for encrypted keys)", "private key password")
 	cmd.Flags().BoolVar(&jsonOut, "json", false, "Output JSON")
 	return cmd
 }
@@ -167,15 +140,7 @@ func buildExpiryCommand(engine *cert.Engine, pathInput *pathInputOptions) *cobra
 			}
 
 			if jsonOut {
-				enc := json.NewEncoder(cmd.OutOrStdout())
-				enc.SetEscapeHTML(false)
-				if err := enc.Encode(result); err != nil {
-					return err
-				}
-				if !result.Valid {
-					return &ExitError{Code: 1, Silent: true}
-				}
-				return nil
+				return writeJSONVerdict(cmd, result, result.Valid)
 			}
 
 			info("Expiration: " + result.ExpiryDate)

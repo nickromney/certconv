@@ -1,10 +1,13 @@
 package cli
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"strings"
+
+	"github.com/spf13/cobra"
 )
 
 type outputOptions struct {
@@ -86,4 +89,42 @@ func kv(key, value string) {
 		return
 	}
 	fmt.Fprintf(outStdout, "  %s%s:%s %s\n", colorSeq("\033[1m"), key, colorSeq("\033[0m"), value)
+}
+
+func jsonEncoder(cmd *cobra.Command) *json.Encoder {
+	enc := json.NewEncoder(cmd.OutOrStdout())
+	enc.SetEscapeHTML(false)
+	return enc
+}
+
+func writeJSON(cmd *cobra.Command, v any) error {
+	return jsonEncoder(cmd).Encode(v)
+}
+
+func writeJSONIndent(cmd *cobra.Command, v any) error {
+	enc := jsonEncoder(cmd)
+	enc.SetIndent("", "  ")
+	return enc.Encode(v)
+}
+
+// writeJSONVerdict writes v, then exits 1 silently when the check did not pass.
+func writeJSONVerdict(cmd *cobra.Command, v any, ok bool) error {
+	if err := writeJSON(cmd, v); err != nil {
+		return err
+	}
+	if !ok {
+		return &ExitError{Code: 1, Silent: true}
+	}
+	return nil
+}
+
+// reportCreated announces a single output file in JSON or human form.
+func reportCreated(cmd *cobra.Command, jsonOut bool, output string) error {
+	if jsonOut {
+		return writeJSON(cmd, struct {
+			Output string `json:"output"`
+		}{Output: output})
+	}
+	success("Created: " + output)
+	return nil
 }

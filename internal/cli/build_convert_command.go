@@ -2,144 +2,100 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
-	"strings"
 
 	"github.com/nickromney/certconv/internal/cert"
 	"github.com/spf13/cobra"
 )
 
 func buildToPFXCommand(engine *cert.Engine, pathInput *pathInputOptions) *cobra.Command {
-	var password, ca, keyPassword string
-	var passwordStdin, keyPasswordStdin bool
-	var passwordFile, keyPasswordFile string
+	password := secretFlag{name: "password"}
+	keyPassword := secretFlag{name: "key-password"}
+	var ca string
 	var jsonOut bool
 	cmd := &cobra.Command{
 		Use:   "to-pfx CERT KEY OUTPUT",
 		Short: "Convert PEM cert + key to PFX",
 		Args:  cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			resolvedArgs, err := resolveInputArgs(cmd, args, 3, pathInput)
+			args, err := resolveInputArgs(cmd, args, 3, pathInput)
 			if err != nil {
 				return err
 			}
-			args = resolvedArgs
 
 			// stdin can only be consumed once. Disallow sourcing both secrets from stdin.
-			pwFromStdin := passwordStdin || strings.TrimSpace(passwordFile) == "-"
-			kpwFromStdin := keyPasswordStdin || strings.TrimSpace(keyPasswordFile) == "-"
-			if pwFromStdin && kpwFromStdin {
+			if password.fromStdin() && keyPassword.fromStdin() {
 				return &ExitError{Code: 2, Msg: "only one secret may be read from stdin; use --password-file for one secret and --key-password-file for the other"}
 			}
+			if err := password.load(cmd); err != nil {
+				return err
+			}
+			if err := keyPassword.load(cmd); err != nil {
+				return err
+			}
+			password.warnIfInline()
+			keyPassword.warnIfInline()
 
-			inlineExportProvided := strings.TrimSpace(password) != ""
-			inlineKeyProvided := strings.TrimSpace(keyPassword) != ""
-			pw, err := loadSecret(cmd, password, passwordStdin, passwordFile, "password", "password-stdin", "password-file")
+			certPath, err := resolveFile(args[0])
 			if err != nil {
 				return err
 			}
-			password = pw
-			kpw, err := loadSecret(cmd, keyPassword, keyPasswordStdin, keyPasswordFile, "key-password", "key-password-stdin", "key-password-file")
+			keyPath, err := resolveFile(args[1])
 			if err != nil {
 				return err
 			}
-			keyPassword = kpw
-			if inlineExportProvided && strings.TrimSpace(password) != "" && !passwordStdin && strings.TrimSpace(passwordFile) == "" {
-				warnInlineSecretFlag("password")
+			caPath, err := resolveOptionalFile(ca)
+			if err != nil {
+				return err
 			}
-			if inlineKeyProvided && strings.TrimSpace(keyPassword) != "" && !keyPasswordStdin && strings.TrimSpace(keyPasswordFile) == "" {
-				warnInlineSecretFlag("key-password")
-			}
-
-			certPath := resolvePath(args[0])
-			keyPath := resolvePath(args[1])
 			output := args[2]
-			if err := requireFile(certPath); err != nil {
-				return err
-			}
-			if err := requireFile(keyPath); err != nil {
-				return err
-			}
-
-			caPath := ""
-			if ca != "" {
-				caPath = resolvePath(ca)
-				if err := requireFile(caPath); err != nil {
-					return err
-				}
-			}
 
 			if !jsonOut {
 				step("Creating PFX...")
 			}
-			if err := engine.ToPFX(context.Background(), certPath, keyPath, output, password, caPath, keyPassword); err != nil {
+			if err := engine.ToPFX(context.Background(), certPath, keyPath, output, password.value, caPath, keyPassword.value); err != nil {
 				return err
 			}
-			if jsonOut {
-				enc := json.NewEncoder(cmd.OutOrStdout())
-				enc.SetEscapeHTML(false)
-				return enc.Encode(struct {
-					Output string `json:"output"`
-				}{Output: output})
-			}
-			success("Created: " + output)
-			return nil
+			return reportCreated(cmd, jsonOut, output)
 		},
 	}
-	cmd.Flags().StringVarP(&password, "password", "p", "", "Export password")
-	cmd.Flags().StringVar(&keyPassword, "key-password", "", "Private key password (for encrypted keys)")
-	cmd.Flags().BoolVar(&passwordStdin, "password-stdin", false, "Read export password from stdin")
-	cmd.Flags().BoolVar(&keyPasswordStdin, "key-password-stdin", false, "Read private key password from stdin")
-	cmd.Flags().StringVar(&passwordFile, "password-file", "", "Read export password from file (use '-' for stdin)")
-	cmd.Flags().StringVar(&keyPasswordFile, "key-password-file", "", "Read private key password from file (use '-' for stdin)")
+	password.register(cmd, "p", "Export password", "export password")
+	keyPassword.register(cmd, "", "Private key password (for encrypted keys)", "private key password")
 	cmd.Flags().StringVarP(&ca, "ca", "a", "", "CA bundle file")
 	cmd.Flags().BoolVar(&jsonOut, "json", false, "Output JSON")
 	return cmd
 }
 
 func buildFromPFXCommand(engine *cert.Engine, pathInput *pathInputOptions) *cobra.Command {
-	var password string
-	var passwordStdin bool
-	var passwordFile string
+	password := secretFlag{name: "password"}
 	var jsonOut bool
 	cmd := &cobra.Command{
 		Use:   "from-pfx INPUT OUTDIR",
 		Short: "Extract PEM from PFX",
 		Args:  cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			resolvedArgs, err := resolveInputArgs(cmd, args, 2, pathInput)
+			args, err := resolveInputArgs(cmd, args, 2, pathInput)
 			if err != nil {
 				return err
 			}
-			args = resolvedArgs
-
-			inlineProvided := strings.TrimSpace(password) != ""
-			pw, err := loadSecret(cmd, password, passwordStdin, passwordFile, "password", "password-stdin", "password-file")
-			if err != nil {
+			if err := password.load(cmd); err != nil {
 				return err
 			}
-			password = pw
-			if inlineProvided && strings.TrimSpace(password) != "" && !passwordStdin && strings.TrimSpace(passwordFile) == "" {
-				warnInlineSecretFlag("password")
-			}
+			password.warnIfInline()
 
-			input := resolvePath(args[0])
-			outDir := args[1]
-			if err := requireFile(input); err != nil {
+			input, err := resolveFile(args[0])
+			if err != nil {
 				return err
 			}
 
 			if !jsonOut {
 				step("Extracting from PFX...")
 			}
-			result, err := engine.FromPFX(context.Background(), input, outDir, password)
+			result, err := engine.FromPFX(context.Background(), input, args[1], password.value)
 			if err != nil {
 				return err
 			}
 			if jsonOut {
-				enc := json.NewEncoder(cmd.OutOrStdout())
-				enc.SetEscapeHTML(false)
-				return enc.Encode(result)
+				return writeJSON(cmd, result)
 			}
 			success("Certificate: " + result.CertFile)
 			success("Private key: " + result.KeyFile)
@@ -149,203 +105,104 @@ func buildFromPFXCommand(engine *cert.Engine, pathInput *pathInputOptions) *cobr
 			return nil
 		},
 	}
-	cmd.Flags().StringVarP(&password, "password", "p", "", "PFX password")
-	cmd.Flags().BoolVar(&passwordStdin, "password-stdin", false, "Read PFX password from stdin")
-	cmd.Flags().StringVar(&passwordFile, "password-file", "", "Read PFX password from file (use '-' for stdin)")
+	password.register(cmd, "p", "PFX password", "PFX password")
 	cmd.Flags().BoolVar(&jsonOut, "json", false, "Output JSON")
 	return cmd
 }
 
 func buildToDERCommand(engine *cert.Engine, pathInput *pathInputOptions) *cobra.Command {
-	var isKey bool
-	var keyPassword string
-	var keyPasswordStdin bool
-	var keyPasswordFile string
-	var jsonOut bool
-	cmd := &cobra.Command{
-		Use:   "to-der INPUT OUTPUT",
-		Short: "Convert PEM to DER",
-		Args:  cobra.ArbitraryArgs,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			resolvedArgs, err := resolveInputArgs(cmd, args, 2, pathInput)
-			if err != nil {
-				return err
-			}
-			args = resolvedArgs
-
-			inlineProvided := strings.TrimSpace(keyPassword) != ""
-			kpw, err := loadSecret(cmd, keyPassword, keyPasswordStdin, keyPasswordFile, "key-password", "key-password-stdin", "key-password-file")
-			if err != nil {
-				return err
-			}
-			keyPassword = kpw
-			if isKey && inlineProvided && strings.TrimSpace(keyPassword) != "" && !keyPasswordStdin && strings.TrimSpace(keyPasswordFile) == "" {
-				warnInlineSecretFlag("key-password")
-			}
-
-			input := resolvePath(args[0])
-			output := args[1]
-			if err := requireFile(input); err != nil {
-				return err
-			}
-
-			if !jsonOut {
-				step("Converting to DER...")
-			}
-			if err := engine.ToDER(context.Background(), input, output, isKey, keyPassword); err != nil {
-				return err
-			}
-			if jsonOut {
-				enc := json.NewEncoder(cmd.OutOrStdout())
-				enc.SetEscapeHTML(false)
-				return enc.Encode(struct {
-					Output string `json:"output"`
-				}{Output: output})
-			}
-			success("Created: " + output)
-			return nil
-		},
-	}
-	cmd.Flags().BoolVar(&isKey, "key", false, "Input is a private key")
-	cmd.Flags().StringVar(&keyPassword, "key-password", "", "Private key password (for encrypted keys; only used with --key)")
-	cmd.Flags().BoolVar(&keyPasswordStdin, "key-password-stdin", false, "Read private key password from stdin (only used with --key)")
-	cmd.Flags().StringVar(&keyPasswordFile, "key-password-file", "", "Read private key password from file (use '-' for stdin; only used with --key)")
-	cmd.Flags().BoolVar(&jsonOut, "json", false, "Output JSON")
-	return cmd
+	return buildDERConversion("to-der INPUT OUTPUT", "Convert PEM to DER", "Converting to DER...", engine.ToDER, pathInput)
 }
 
 func buildFromDERCommand(engine *cert.Engine, pathInput *pathInputOptions) *cobra.Command {
-	var isKey bool
-	var keyPassword string
-	var keyPasswordStdin bool
-	var keyPasswordFile string
-	var jsonOut bool
+	return buildDERConversion("from-der INPUT OUTPUT", "Convert DER to PEM", "Converting to PEM...", engine.FromDER, pathInput)
+}
+
+// buildDERConversion builds the to-der/from-der pair, which differ only in
+// their text and the engine call.
+func buildDERConversion(
+	use, short, progress string,
+	convert func(ctx context.Context, input, output string, isKey bool, keyPassword string) error,
+	pathInput *pathInputOptions,
+) *cobra.Command {
+	keyPassword := secretFlag{name: "key-password"}
+	var isKey, jsonOut bool
 	cmd := &cobra.Command{
-		Use:   "from-der INPUT OUTPUT",
-		Short: "Convert DER to PEM",
+		Use:   use,
+		Short: short,
 		Args:  cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			resolvedArgs, err := resolveInputArgs(cmd, args, 2, pathInput)
+			args, err := resolveInputArgs(cmd, args, 2, pathInput)
 			if err != nil {
 				return err
 			}
-			args = resolvedArgs
+			if err := keyPassword.load(cmd); err != nil {
+				return err
+			}
+			if isKey {
+				keyPassword.warnIfInline()
+			}
 
-			inlineProvided := strings.TrimSpace(keyPassword) != ""
-			kpw, err := loadSecret(cmd, keyPassword, keyPasswordStdin, keyPasswordFile, "key-password", "key-password-stdin", "key-password-file")
+			input, err := resolveFile(args[0])
 			if err != nil {
 				return err
 			}
-			keyPassword = kpw
-			if isKey && inlineProvided && strings.TrimSpace(keyPassword) != "" && !keyPasswordStdin && strings.TrimSpace(keyPasswordFile) == "" {
-				warnInlineSecretFlag("key-password")
-			}
-
-			input := resolvePath(args[0])
 			output := args[1]
-			if err := requireFile(input); err != nil {
-				return err
-			}
 
 			if !jsonOut {
-				step("Converting to PEM...")
+				step(progress)
 			}
-			if err := engine.FromDER(context.Background(), input, output, isKey, keyPassword); err != nil {
+			if err := convert(context.Background(), input, output, isKey, keyPassword.value); err != nil {
 				return err
 			}
-			if jsonOut {
-				enc := json.NewEncoder(cmd.OutOrStdout())
-				enc.SetEscapeHTML(false)
-				return enc.Encode(struct {
-					Output string `json:"output"`
-				}{Output: output})
-			}
-			success("Created: " + output)
-			return nil
+			return reportCreated(cmd, jsonOut, output)
 		},
 	}
 	cmd.Flags().BoolVar(&isKey, "key", false, "Input is a private key")
-	cmd.Flags().StringVar(&keyPassword, "key-password", "", "Private key password (for encrypted keys; only used with --key)")
-	cmd.Flags().BoolVar(&keyPasswordStdin, "key-password-stdin", false, "Read private key password from stdin (only used with --key)")
-	cmd.Flags().StringVar(&keyPasswordFile, "key-password-file", "", "Read private key password from file (use '-' for stdin; only used with --key)")
+	cmd.Flags().StringVar(&keyPassword.value, "key-password", "", "Private key password (for encrypted keys; only used with --key)")
+	cmd.Flags().BoolVar(&keyPassword.stdin, "key-password-stdin", false, "Read private key password from stdin (only used with --key)")
+	cmd.Flags().StringVar(&keyPassword.file, "key-password-file", "", "Read private key password from file (use '-' for stdin; only used with --key)")
 	cmd.Flags().BoolVar(&jsonOut, "json", false, "Output JSON")
 	return cmd
 }
 
 func buildToBase64Command(engine *cert.Engine, pathInput *pathInputOptions) *cobra.Command {
-	var jsonOut bool
-	cmd := &cobra.Command{
-		Use:   "to-base64 INPUT OUTPUT",
-		Short: "Encode file to Base64",
-		Args:  cobra.ArbitraryArgs,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			resolvedArgs, err := resolveInputArgs(cmd, args, 2, pathInput)
-			if err != nil {
-				return err
-			}
-			args = resolvedArgs
-
-			input := resolvePath(args[0])
-			output := args[1]
-			if err := requireFile(input); err != nil {
-				return err
-			}
-
-			if !jsonOut {
-				step("Encoding to Base64...")
-			}
-			if err := engine.ToBase64(context.Background(), input, output); err != nil {
-				return err
-			}
-			if jsonOut {
-				enc := json.NewEncoder(cmd.OutOrStdout())
-				enc.SetEscapeHTML(false)
-				return enc.Encode(struct {
-					Output string `json:"output"`
-				}{Output: output})
-			}
-			success("Created: " + output)
-			return nil
-		},
-	}
-	cmd.Flags().BoolVar(&jsonOut, "json", false, "Output JSON")
-	return cmd
+	return buildBase64Conversion("to-base64 INPUT OUTPUT", "Encode file to Base64", "Encoding to Base64...", engine.ToBase64, pathInput)
 }
 
 func buildFromBase64Command(engine *cert.Engine, pathInput *pathInputOptions) *cobra.Command {
+	return buildBase64Conversion("from-base64 INPUT OUTPUT", "Decode Base64 to file", "Decoding Base64...", engine.FromBase64, pathInput)
+}
+
+// buildBase64Conversion builds the to-base64/from-base64 pair.
+func buildBase64Conversion(
+	use, short, progress string,
+	convert func(ctx context.Context, input, output string) error,
+	pathInput *pathInputOptions,
+) *cobra.Command {
 	var jsonOut bool
 	cmd := &cobra.Command{
-		Use:   "from-base64 INPUT OUTPUT",
-		Short: "Decode Base64 to file",
+		Use:   use,
+		Short: short,
 		Args:  cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			resolvedArgs, err := resolveInputArgs(cmd, args, 2, pathInput)
+			args, err := resolveInputArgs(cmd, args, 2, pathInput)
 			if err != nil {
 				return err
 			}
-			args = resolvedArgs
-
-			input := resolvePath(args[0])
-			output := args[1]
-			if err := requireFile(input); err != nil {
+			input, err := resolveFile(args[0])
+			if err != nil {
 				return err
 			}
+			output := args[1]
 
 			if !jsonOut {
-				step("Decoding Base64...")
+				step(progress)
 			}
-			if err := engine.FromBase64(context.Background(), input, output); err != nil {
+			if err := convert(context.Background(), input, output); err != nil {
 				return err
 			}
-			if jsonOut {
-				enc := json.NewEncoder(cmd.OutOrStdout())
-				enc.SetEscapeHTML(false)
-				return enc.Encode(struct {
-					Output string `json:"output"`
-				}{Output: output})
-			}
-			success("Created: " + output)
-			return nil
+			return reportCreated(cmd, jsonOut, output)
 		},
 	}
 	cmd.Flags().BoolVar(&jsonOut, "json", false, "Output JSON")
@@ -353,71 +210,48 @@ func buildFromBase64Command(engine *cert.Engine, pathInput *pathInputOptions) *c
 }
 
 func buildCombineCommand(engine *cert.Engine, pathInput *pathInputOptions) *cobra.Command {
+	keyPassword := secretFlag{name: "key-password"}
 	var ca string
-	var keyPassword string
-	var keyPasswordStdin bool
-	var keyPasswordFile string
 	var jsonOut bool
 	cmd := &cobra.Command{
 		Use:   "combine CERT KEY OUTPUT",
 		Short: "Combine cert + key into single PEM",
 		Args:  cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			resolvedArgs, err := resolveInputArgs(cmd, args, 3, pathInput)
+			args, err := resolveInputArgs(cmd, args, 3, pathInput)
 			if err != nil {
 				return err
 			}
-			args = resolvedArgs
+			if err := keyPassword.load(cmd); err != nil {
+				return err
+			}
+			keyPassword.warnIfInline()
 
-			inlineProvided := strings.TrimSpace(keyPassword) != ""
-			kpw, err := loadSecret(cmd, keyPassword, keyPasswordStdin, keyPasswordFile, "key-password", "key-password-stdin", "key-password-file")
+			certPath, err := resolveFile(args[0])
 			if err != nil {
 				return err
 			}
-			keyPassword = kpw
-			if inlineProvided && strings.TrimSpace(keyPassword) != "" && !keyPasswordStdin && strings.TrimSpace(keyPasswordFile) == "" {
-				warnInlineSecretFlag("key-password")
+			keyPath, err := resolveFile(args[1])
+			if err != nil {
+				return err
 			}
-
-			certPath := resolvePath(args[0])
-			keyPath := resolvePath(args[1])
+			caPath, err := resolveOptionalFile(ca)
+			if err != nil {
+				return err
+			}
 			output := args[2]
-			if err := requireFile(certPath); err != nil {
-				return err
-			}
-			if err := requireFile(keyPath); err != nil {
-				return err
-			}
-
-			caPath := ""
-			if ca != "" {
-				caPath = resolvePath(ca)
-				if err := requireFile(caPath); err != nil {
-					return err
-				}
-			}
 
 			if !jsonOut {
 				step("Creating combined PEM...")
 			}
-			if err := engine.CombinePEM(context.Background(), certPath, keyPath, output, caPath, keyPassword); err != nil {
+			if err := engine.CombinePEM(context.Background(), certPath, keyPath, output, caPath, keyPassword.value); err != nil {
 				return err
 			}
-			if jsonOut {
-				enc := json.NewEncoder(cmd.OutOrStdout())
-				enc.SetEscapeHTML(false)
-				return enc.Encode(struct {
-					Output string `json:"output"`
-				}{Output: output})
-			}
-			success("Created: " + output)
-			return nil
+			return reportCreated(cmd, jsonOut, output)
 		},
 	}
 	cmd.Flags().StringVarP(&ca, "ca", "a", "", "CA bundle file")
-	cmd.Flags().StringVar(&keyPassword, "key-password", "", "Private key password (for encrypted keys)")
-	cmd.Flags().BoolVar(&keyPasswordStdin, "key-password-stdin", false, "Read private key password from stdin")
-	cmd.Flags().StringVar(&keyPasswordFile, "key-password-file", "", "Read private key password from file (use '-' for stdin)")
+	keyPassword.register(cmd, "", "Private key password (for encrypted keys)", "private key password")
 	cmd.Flags().BoolVar(&jsonOut, "json", false, "Output JSON")
 	return cmd
 }

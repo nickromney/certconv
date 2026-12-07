@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"encoding/json"
 	"fmt"
 
 	"github.com/nickromney/certconv/internal/cert"
@@ -45,10 +44,7 @@ Pure Go — no external tools required.`,
 			}
 
 			if jsonOut {
-				enc := json.NewEncoder(cmd.OutOrStdout())
-				enc.SetEscapeHTML(false)
-				enc.SetIndent("", "  ")
-				return enc.Encode(result)
+				return writeJSONIndent(cmd, result)
 			}
 
 			if result.Clean {

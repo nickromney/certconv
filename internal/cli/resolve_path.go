@@ -100,6 +100,20 @@ func expandHomePath(path string) string {
 	return path
 }
 
+// resolveFile resolves path and requires it to be an existing file.
+func resolveFile(path string) (string, error) {
+	path = resolvePath(path)
+	return path, requireFile(path)
+}
+
+// resolveOptionalFile is resolveFile, except that an empty path stays empty.
+func resolveOptionalFile(path string) (string, error) {
+	if path == "" {
+		return "", nil
+	}
+	return resolveFile(path)
+}
+
 func requireFile(path string) error {
 	if path == "" {
 		return fmt.Errorf("file path required")
