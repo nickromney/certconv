@@ -15,18 +15,17 @@ func (m Model) View() string {
 		return "Loading..."
 	}
 
-	panes := m.renderPanes()
-	statusBar := m.renderStatusBar()
-
+	// The action panel replaces the panes, so don't render them underneath it.
 	if m.actionPanel.visible {
-		return m.renderActionPanel(statusBar)
+		return m.renderActionPanel(m.renderStatusBar())
 	}
 
+	panes := m.renderPanes()
 	if m.input.active() {
 		return lipgloss.JoinVertical(lipgloss.Left, panes, m.renderInput())
 	}
 
-	screen := lipgloss.JoinVertical(lipgloss.Left, panes, statusBar)
+	screen := lipgloss.JoinVertical(lipgloss.Left, panes, m.renderStatusBar())
 
 	if m.fzfPanel.visible {
 		panel := m.fzfPanel.View(m.width, max(0, m.height-1), m.fzfListHeight())

@@ -66,11 +66,8 @@ func (m Model) loadContentDetails(path string) tea.Cmd {
 		if chain, ok := chainSummaryForFile(path); ok {
 			prefixParts = append(prefixParts, chain)
 		} else if d.FileType == cert.FileTypePFX {
-			pemOut, pemErr := m.engine.PFXCertsPEM(m.ctx(), path, pw)
-			if pemErr == nil {
-				if chain, ok := chainSummaryFromBytes(pemOut); ok {
-					prefixParts = append(prefixParts, chain)
-				}
+			if chain, ok := chainSummaryFromBytes(d.PFXCerts); ok {
+				prefixParts = append(prefixParts, chain)
 			}
 		}
 

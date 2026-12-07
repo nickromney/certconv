@@ -47,6 +47,39 @@ func (e *Engine) VerifyChain(ctx context.Context, certPath, caPath string) (*Ver
 // keyPassword may be empty. We always provide an explicit -passin argument so
 // openssl does not try to prompt interactively in non-TTY contexts.
 func (e *Engine) MatchKeyToCert(ctx context.Context, certPath, keyPath string, keyPassword string) (*MatchResult, error) {
+	certPub, err := e.certPublicKey(ctx, certPath)
+	if err != nil {
+		return nil, err
+	}
+	return e.matchKeyToPublicKey(ctx, certPub, keyPath, keyPassword)
+}
+
+// KeyMatcher checks several private keys against one certificate, reading the
+// certificate's public key only once. It is not safe for concurrent use.
+type KeyMatcher struct {
+	engine   *Engine
+	certPath string
+	certPub  []byte
+}
+
+// NewKeyMatcher returns a KeyMatcher for the certificate at certPath.
+func (e *Engine) NewKeyMatcher(certPath string) *KeyMatcher {
+	return &KeyMatcher{engine: e, certPath: certPath}
+}
+
+// Match is MatchKeyToCert for the matcher's certificate.
+func (k *KeyMatcher) Match(ctx context.Context, keyPath, keyPassword string) (*MatchResult, error) {
+	if k.certPub == nil {
+		certPub, err := k.engine.certPublicKey(ctx, k.certPath)
+		if err != nil {
+			return nil, err
+		}
+		k.certPub = certPub
+	}
+	return k.engine.matchKeyToPublicKey(ctx, k.certPub, keyPath, keyPassword)
+}
+
+func (e *Engine) certPublicKey(ctx context.Context, certPath string) ([]byte, error) {
 	ft, _ := DetectType(certPath)
 	args := []string{"x509", "-in", certPath, "-pubkey", "-noout"}
 	if ft == FileTypeDER {
@@ -61,7 +94,10 @@ func (e *Engine) MatchKeyToCert(ctx context.Context, certPath, keyPath string, k
 		}
 		return nil, fmt.Errorf("read certificate public key: %w", err)
 	}
+	return certPub, nil
+}
 
+func (e *Engine) matchKeyToPublicKey(ctx context.Context, certPub []byte, keyPath, keyPassword string) (*MatchResult, error) {
 	keyExtra := []ExtraFile{{Data: []byte(keyPassword)}}
 	keyPub, keyStderr, err := e.exec.RunWithExtraFiles(ctx, keyExtra,
 		"pkey", "-in", keyPath, "-pubout",

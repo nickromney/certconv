@@ -476,8 +476,9 @@ func TestAutoMatchKeyCmd_RespectsCandidateLimit(t *testing.T) {
 		t.Fatalf("expected no match, got: %q", am.KeyPath)
 	}
 
-	if exec.calls != 2*autoMatchMaxCandidates {
-		t.Fatalf("expected %d openssl calls, got %d", 2*autoMatchMaxCandidates, exec.calls)
+	// The certificate's public key is read once, then each candidate key once.
+	if want := 1 + autoMatchMaxCandidates; exec.calls != want {
+		t.Fatalf("expected %d openssl calls, got %d", want, exec.calls)
 	}
 }
 
