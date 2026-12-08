@@ -79,13 +79,18 @@ func renderParsedCert(path, password string, engine *cert.Engine, ctx context.Co
 	section("Validity")
 	kv("Not Before", c.NotBefore.Format(time.RFC3339))
 	kv("Not After", c.NotAfter.Format(time.RFC3339))
-	daysLeft := int(time.Until(c.NotAfter).Hours() / 24)
-	if daysLeft < 0 {
-		kv("Status", fmt.Sprintf("EXPIRED (%d days ago)", -daysLeft))
-	} else if daysLeft <= 30 {
-		kv("Status", fmt.Sprintf("Expiring soon (%d days left)", daysLeft))
-	} else {
-		kv("Status", fmt.Sprintf("Valid (%d days left)", daysLeft))
+	now := time.Now()
+	before, after := cert.CheckValidity(c.NotBefore, c.NotAfter, now)
+	daysLeft := cert.FormatDays(int(c.NotAfter.Sub(now).Hours() / 24))
+	switch {
+	case after.Invalid:
+		kv("Status", after.Text)
+	case before.Invalid:
+		kv("Status", before.Text)
+	case after.Text != "":
+		kv("Status", "Expiring soon ("+daysLeft+" left)")
+	default:
+		kv("Status", "Valid ("+daysLeft+" left)")
 	}
 
 	// Subject Alternative Names

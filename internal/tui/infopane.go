@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
@@ -212,6 +213,8 @@ func (ip *infoPane) renderSummary() string {
 
 	kvs := ip.summaryKVs()
 	colW := kvColumnWidth(kvs)
+	before, after := s.Validity(time.Now())
+	notes := map[string]cert.ValidityNote{"Not Before": before, "Not After": after}
 
 	var lines []string
 	for _, kv := range kvs {
@@ -222,7 +225,11 @@ func (ip *infoPane) renderSummary() string {
 		label := fmt.Sprintf("%-*s", colW, kv.key+":")
 		k := infoKeyStyle.Render(label)
 		v := infoValueStyle.Render("  " + kv.value)
-		lines = append(lines, k+v)
+		line := k + v
+		if note := notes[kv.key]; note.Text != "" {
+			line += "  " + renderValidityNote(note)
+		}
+		lines = append(lines, line)
 	}
 
 	if strings.TrimSpace(ip.autoKeyStatus) != "" {

@@ -112,11 +112,33 @@ func printSummaryHuman(s *cert.CertSummary) {
 		if s.NotAfter != "" {
 			kv("Not After", s.NotAfter)
 		}
+		// Keep the dates as they are for scripts; flag problems on their own line.
+		if status := validityStatus(s, time.Now()); status != "" {
+			kv("Status", status)
+		}
 		if s.Serial != "" {
 			kv("Serial", s.Serial)
 		}
 	}
 	fmt.Fprintln(outStdout)
+}
+
+// validityStatus describes a problem with the certificate's validity dates, or
+// returns "" if there is none.
+func validityStatus(s *cert.CertSummary, now time.Time) string {
+	before, after := s.Validity(now)
+	note := after
+	if before.Invalid && !after.Invalid {
+		note = before
+	}
+	if note.Text == "" {
+		return ""
+	}
+	color := "\033[0;33m"
+	if note.Invalid {
+		color = "\033[0;31m"
+	}
+	return colorSeq(color) + note.Text + colorSeq("\033[0m")
 }
 
 func buildShowFullCommand(engine *cert.Engine, pathInput *pathInputOptions) *cobra.Command {

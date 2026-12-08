@@ -111,3 +111,41 @@ func TestRenderParsedCert_ShowsExpiredStatus(t *testing.T) {
 		t.Fatalf("expected EXPIRED status, got:\n%s", out)
 	}
 }
+
+func TestRenderParsedCert_StatusMatchesValidity(t *testing.T) {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatalf("generate key: %v", err)
+	}
+	now := time.Now()
+	day := 24 * time.Hour
+
+	for _, tc := range []struct {
+		name                string
+		notBefore, notAfter time.Duration
+		want                string
+	}{
+		{"expired an hour ago", -day, -time.Hour, "EXPIRED (less than a day ago)"},
+		{"expired", -90 * day, -10*day - time.Hour, "EXPIRED (10 days ago)"},
+		{"hours left", -day, time.Hour, "Expiring soon (less than a day left)"},
+		{"expiring soon", -day, 10*day + time.Hour, "Expiring soon (10 days left)"},
+		{"valid", -day, 100*day + time.Hour, "Valid (100 days left)"},
+		{"not yet valid", day, 100 * day, "NOT YET VALID"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := writeCertPEM(t, t.TempDir(), &x509.Certificate{
+				SerialNumber: big.NewInt(1),
+				Subject:      pkix.Name{CommonName: "example.com"},
+				NotBefore:    now.Add(tc.notBefore),
+				NotAfter:     now.Add(tc.notAfter),
+			}, key)
+			out, err := renderParsedCert(p, "", nil, context.Background())
+			if err != nil {
+				t.Fatalf("renderParsedCert: %v", err)
+			}
+			if !strings.Contains(out, tc.want) {
+				t.Errorf("expected %q in:\n%s", tc.want, out)
+			}
+		})
+	}
+}
