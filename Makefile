@@ -1,4 +1,4 @@
-.PHONY: all prereqs build build-all install clean test test-cover cover-html check vet lint vuln fmt certs generate-local download-letsencrypt shellcheck hooks man docker alfred-workflow help
+.PHONY: all prereqs build dev build-all install clean test test-cover cover-html check vet lint vuln fmt certs generate-local download-letsencrypt shellcheck hooks man docker alfred-workflow help
 
 .DEFAULT_GOAL := help
 
@@ -32,6 +32,10 @@ prereqs: ## Install the pinned project toolchain
 build: ## Build for the current platform
 	@mkdir -p bin
 	CGO_ENABLED=0 $(GOBUILD) $(BUILDFLAGS) $(LDFLAGS) -o bin/$(BINARY_NAME) ./cmd/certconv
+
+DIR ?= certs
+dev: build ## Build, then open the TUI on ./certs (override with DIR=path)
+	./bin/$(BINARY_NAME) tui "$(DIR)"
 
 build-all: ## Cross-compile binaries (linux/darwin/windows; amd64/arm64 where applicable)
 	@mkdir -p bin
@@ -113,7 +117,7 @@ alfred-workflow: build ## Package the Alfred workflow into dist/
 	./scripts/build-alfred-workflow.sh
 
 help: ## Show this help
-	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-22s\033[0m %s\n", $$1, $$2}'
+	@grep -hE '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-22s\033[0m %s\n", $$1, $$2}'
 
 # Local acceptance uses fixtures and builds; never launches the host app.
 .PHONY: test-core test-domain check-local
