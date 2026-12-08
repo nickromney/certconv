@@ -210,80 +210,42 @@ func (m *Model) updateFileContent(msg FileContentMsg) {
 	m.contentPane.SetContent(name, msg.Content)
 }
 
-func (m *Model) updateContentOneLine(msg ContentOneLineMsg) {
+// applyDerived routes an on-demand view's result to its setter.
+func (m *Model) applyDerived(path, text string, err error, set, setErr func(string)) {
 	// Ignore stale results.
-	if msg.Path == "" || msg.Path != m.selectedFile {
+	if path == "" || path != m.selectedFile {
 		return
 	}
+	if err != nil {
+		setErr(err.Error())
+		return
+	}
+	set(text)
+}
 
-	if msg.Err != nil {
-		m.contentPane.SetOneLineError(msg.Err.Error())
-		return
-	}
-	m.contentPane.SetOneLineWithMeta(msg.Text, msg.AlreadySingleLine)
+func (m *Model) updateContentOneLine(msg ContentOneLineMsg) {
+	set := func(text string) { m.contentPane.SetOneLineWithMeta(text, msg.AlreadySingleLine) }
+	m.applyDerived(msg.Path, msg.Text, msg.Err, set, m.contentPane.SetOneLineError)
 }
 
 func (m *Model) updateContentBase64(msg ContentBase64Msg) {
-	// Ignore stale results.
-	if msg.Path == "" || msg.Path != m.selectedFile {
-		return
-	}
-
-	if msg.Err != nil {
-		m.contentPane.SetBase64Error(msg.Err.Error())
-		return
-	}
-	m.contentPane.SetBase64(msg.Text)
+	m.applyDerived(msg.Path, msg.Text, msg.Err, m.contentPane.SetBase64, m.contentPane.SetBase64Error)
 }
 
 func (m *Model) updateContentDERBase64(msg ContentDERBase64Msg) {
-	// Ignore stale results.
-	if msg.Path == "" || msg.Path != m.selectedFile {
-		return
-	}
-
-	if msg.Err != nil {
-		m.contentPane.SetDERBase64Error(msg.Err.Error())
-		return
-	}
-	m.contentPane.SetDERBase64(msg.Text)
+	m.applyDerived(msg.Path, msg.Text, msg.Err, m.contentPane.SetDERBase64, m.contentPane.SetDERBase64Error)
 }
 
 func (m *Model) updateContentPFXBase64(msg ContentPFXBase64Msg) {
-	// Ignore stale results.
-	if msg.Path == "" || msg.Path != m.selectedFile {
-		return
-	}
-
-	if msg.Err != nil {
-		m.contentPane.SetPFXBase64Error(msg.Err.Error())
-		return
-	}
-	m.contentPane.SetPFXBase64(msg.Text)
+	m.applyDerived(msg.Path, msg.Text, msg.Err, m.contentPane.SetPFXBase64, m.contentPane.SetPFXBase64Error)
 }
 
 func (m *Model) updateContentParsed(msg ContentParsedMsg) {
-	if msg.Path == "" || msg.Path != m.selectedFile {
-		return
-	}
-	if msg.Err != nil {
-		m.contentPane.SetParsedError(msg.Err.Error())
-		return
-	}
-	m.contentPane.SetParsed(msg.Text)
+	m.applyDerived(msg.Path, msg.Text, msg.Err, m.contentPane.SetParsed, m.contentPane.SetParsedError)
 }
 
 func (m *Model) updateContentModulus(msg ContentModulusMsg) {
-	// Ignore stale results.
-	if msg.Path == "" || msg.Path != m.selectedFile {
-		return
-	}
-
-	if msg.Err != nil {
-		m.contentPane.SetModulusError(msg.Err.Error())
-		return
-	}
-	m.contentPane.SetModulus(msg.Text)
+	m.applyDerived(msg.Path, msg.Text, msg.Err, m.contentPane.SetModulus, m.contentPane.SetModulusError)
 }
 
 func (m Model) updateCertSummary(msg CertSummaryMsg) (tea.Model, tea.Cmd) {
@@ -375,43 +337,15 @@ func (m Model) autoMatchKeyCmd(certPath string) tea.Cmd {
 			return AutoKeyMatchMsg{CertPath: certPath, Err: err}
 		}
 
-		dir := filepath.Dir(certPath)
-
-		entries, err := os.ReadDir(dir)
+		entries, err := os.ReadDir(filepath.Dir(certPath))
 		if err != nil {
 			return AutoKeyMatchMsg{CertPath: certPath, Err: err}
 		}
 
-		base := strings.TrimSuffix(filepath.Base(certPath), filepath.Ext(certPath))
-		var candidates []string
-
-		// Preferred sibling names.
-		for _, name := range []string{base + ".key", base + ".pem"} {
-			p := filepath.Join(dir, name)
-			if p != certPath {
-				candidates = append(candidates, p)
-			}
-		}
-
-		// Then scan directory for likely key files.
-		for _, e := range entries {
-			if e.IsDir() {
-				continue
-			}
-			name := e.Name()
-			if strings.HasPrefix(name, ".") {
-				continue
-			}
-			ext := strings.ToLower(filepath.Ext(name))
-			if ext != ".key" && ext != ".pem" {
-				continue
-			}
-			candidates = append(candidates, filepath.Join(dir, name))
-		}
-
+		matcher := m.engine.NewKeyMatcher(certPath)
 		seen := map[string]bool{}
 		attempts := 0
-		for _, keyPath := range candidates {
+		for _, keyPath := range autoMatchCandidates(certPath, entries) {
 			if err := ctx.Err(); err != nil {
 				return AutoKeyMatchMsg{CertPath: certPath, Err: err}
 			}
@@ -435,7 +369,7 @@ func (m Model) autoMatchKeyCmd(certPath string) tea.Cmd {
 			}
 			attempts++
 
-			r, err := m.engine.MatchKeyToCert(ctx, certPath, keyPath, "")
+			r, err := matcher.Match(ctx, keyPath, "")
 			if err != nil {
 				continue
 			}
@@ -446,6 +380,35 @@ func (m Model) autoMatchKeyCmd(certPath string) tea.Cmd {
 
 		return AutoKeyMatchMsg{CertPath: certPath, KeyPath: ""}
 	}
+}
+
+// autoMatchCandidates lists paths that may hold certPath's key, likeliest first.
+// It may contain duplicates and files that do not exist.
+func autoMatchCandidates(certPath string, entries []os.DirEntry) []string {
+	dir := filepath.Dir(certPath)
+	base := strings.TrimSuffix(filepath.Base(certPath), filepath.Ext(certPath))
+	var candidates []string
+
+	// Preferred sibling names.
+	for _, name := range []string{base + ".key", base + ".pem"} {
+		p := filepath.Join(dir, name)
+		if p != certPath {
+			candidates = append(candidates, p)
+		}
+	}
+
+	// Then scan directory for likely key files.
+	for _, e := range entries {
+		name := e.Name()
+		if e.IsDir() || strings.HasPrefix(name, ".") {
+			continue
+		}
+		ext := strings.ToLower(filepath.Ext(name))
+		if ext == ".key" || ext == ".pem" {
+			candidates = append(candidates, filepath.Join(dir, name))
+		}
+	}
+	return candidates
 }
 
 func (m Model) updateActionSelected(msg ActionSelectedMsg) (tea.Model, tea.Cmd) {

@@ -3,14 +3,12 @@ package tui
 import (
 	"context"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
-	"github.com/nickromney/certconv/internal/cert"
 )
 
 // inputState holds the transient state for multi-step input prompts
@@ -86,11 +84,6 @@ func (m Model) handleInputKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 // handleAction processes an action selection and sets up input prompts.
 func (m *Model) handleAction(id string) tea.Cmd {
 	switch id {
-	case "details":
-		m.contentPane.SetMode(contentPaneModeDetails)
-		m.contentPane.SetLoading()
-		return m.loadContentDetails(m.selectedFile)
-
 	case "expiry":
 		m.input.beginWithValue("text", "Days threshold: ", "30", "expiry-days")
 		return nil
@@ -101,62 +94,6 @@ func (m *Model) handleAction(id string) tea.Cmd {
 
 	case "match":
 		m.input.begin("text", "Private key path: ", "match-key")
-		m.input.context = map[string]string{}
-		return nil
-
-	case "to-pfx":
-		m.input.begin("text", "Private key path: ", "to-pfx-key")
-		m.input.context = map[string]string{}
-		return nil
-
-	case "from-pfx":
-		base := strings.TrimSuffix(filepath.Base(m.selectedFile), filepath.Ext(m.selectedFile))
-		defaultDir := filepath.Join(m.filePane.dir, base+"-extracted")
-		for i := 1; ; i++ {
-			if !pathExistsCheck(defaultDir) {
-				break
-			}
-			defaultDir = filepath.Join(m.filePane.dir, fmt.Sprintf("%s-extracted-%d", base, i))
-		}
-		m.input.beginWithValue("text", "Output directory: ", filepath.Base(defaultDir), "from-pfx")
-		m.input.context = map[string]string{}
-		return nil
-
-	case "to-der":
-		base := strings.TrimSuffix(filepath.Base(m.selectedFile), filepath.Ext(m.selectedFile))
-		suggest := cert.NextAvailablePath(filepath.Join(m.filePane.dir, base+".der"))
-		m.input.beginWithValue("text", "Output file: ", filepath.Base(suggest), "to-der")
-		return nil
-
-	case "to-der-key":
-		base := strings.TrimSuffix(filepath.Base(m.selectedFile), filepath.Ext(m.selectedFile))
-		suggest := cert.NextAvailablePath(filepath.Join(m.filePane.dir, base+".der"))
-		m.input.beginWithValue("text", "Output file: ", filepath.Base(suggest), "to-der-key-output")
-		return nil
-
-	case "from-der":
-		base := strings.TrimSuffix(filepath.Base(m.selectedFile), filepath.Ext(m.selectedFile))
-		suggest := cert.NextAvailablePath(filepath.Join(m.filePane.dir, base+".pem"))
-		m.input.beginWithValue("text", "Output file: ", filepath.Base(suggest), "from-der")
-		return nil
-
-	case "to-base64":
-		suggest := cert.NextAvailablePath(filepath.Join(m.filePane.dir, filepath.Base(m.selectedFile)+".b64"))
-		m.input.beginWithValue("text", "Output file: ", filepath.Base(suggest), "to-base64")
-		return nil
-
-	case "from-base64":
-		base := strings.TrimSuffix(filepath.Base(m.selectedFile), filepath.Ext(m.selectedFile))
-		suggest := cert.NextAvailablePath(filepath.Join(m.filePane.dir, base+".decoded"))
-		m.input.beginWithValue("text", "Output file: ", filepath.Base(suggest), "from-base64")
-		return nil
-
-	case "combine", "combine-key":
-		if id == "combine-key" {
-			m.input.begin("text", "Certificate path: ", "combine-cert-input")
-		} else {
-			m.input.begin("text", "Private key path: ", "combine-key-input")
-		}
 		m.input.context = map[string]string{}
 		return nil
 	}
@@ -268,218 +205,6 @@ func (m Model) processInputResult(action, value string) (tea.Model, tea.Cmd) {
 			msg := "Private key does NOT match certificate"
 			return ActionResultMsg{Message: msg, Details: msg, IsErr: true}
 		}
-
-	case "to-pfx-key":
-		m.input.context["key"] = resolveInDir(value)
-		base := strings.TrimSuffix(filepath.Base(m.selectedFile), filepath.Ext(m.selectedFile))
-		m.input.beginWithValue("text", "Output PFX file: ",
-			filepath.Base(cert.NextAvailablePath(filepath.Join(m.filePane.dir, base+".pfx"))),
-			"to-pfx-output")
-		return m, nil
-
-	case "to-pfx-output":
-		m.input.context["output"] = resolveInDir(value)
-		m.input.begin("password", "Export password (empty for none): ", "to-pfx-password")
-		return m, nil
-
-	case "to-pfx-password":
-		m.input.context["export_password"] = value
-		m.input.begin("password", "Private key password (empty for none): ", "to-pfx-key-password")
-		return m, nil
-
-	case "to-pfx-key-password":
-		m.input.context["key_password"] = value
-		m.input.begin("text", "CA bundle path (optional): ", "to-pfx-exec")
-		return m, nil
-
-	case "to-pfx-exec":
-		password := m.input.context["export_password"]
-		keyPassword := m.input.context["key_password"]
-		keyPath := m.input.context["key"]
-		output := m.input.context["output"]
-		caPath := ""
-		if strings.TrimSpace(value) != "" {
-			caPath = resolveInDir(value)
-		}
-		m.input.context = nil
-		certPath := m.selectedFile
-		return m, func() tea.Msg {
-			if err := m.engine.ToPFX(context.Background(), certPath, keyPath, output, password, caPath, keyPassword); err != nil {
-				return ActionResultMsg{Message: err.Error(), Details: err.Error(), IsErr: true}
-			}
-			msg := "Created: " + output
-			return ActionResultMsg{Message: msg, Details: msg}
-		}
-
-	case "from-pfx":
-		outDir := resolveInDir(value)
-		m.input.context["outdir"] = outDir
-		m.input.begin("password", "PFX password (empty for none): ", "from-pfx-exec")
-		return m, nil
-
-	case "from-pfx-exec":
-		password := value
-		outDir := m.input.context["outdir"]
-		m.input.context = nil
-		input := m.selectedFile
-		return m, func() tea.Msg {
-			r, err := m.engine.FromPFX(context.Background(), input, outDir, password)
-			if err != nil {
-				return ActionResultMsg{Message: err.Error(), Details: err.Error(), IsErr: true}
-			}
-			msg := "Extracted: " + r.CertFile + ", " + r.KeyFile
-			if r.CAFile != "" {
-				msg += ", " + r.CAFile
-			}
-			return ActionResultMsg{Message: msg, Details: msg}
-		}
-
-	case "to-der":
-		output := resolveInDir(value)
-		certPath := m.selectedFile
-		return m, func() tea.Msg {
-			if err := m.engine.ToDER(context.Background(), certPath, output, false, ""); err != nil {
-				return ActionResultMsg{Message: err.Error(), Details: err.Error(), IsErr: true}
-			}
-			msg := "Created: " + output
-			return ActionResultMsg{Message: msg, Details: msg}
-		}
-
-	case "to-der-key-output":
-		if m.input.context == nil {
-			m.input.context = map[string]string{}
-		}
-		m.input.context["output"] = resolveInDir(value)
-		m.input.begin("password", "Private key password (empty for none): ", "to-der-key-exec")
-		return m, nil
-
-	case "to-der-key-exec":
-		output := m.input.context["output"]
-		keyPath := m.selectedFile
-		keyPassword := value
-		m.input.context = nil
-		return m, func() tea.Msg {
-			if err := m.engine.ToDER(context.Background(), keyPath, output, true, keyPassword); err != nil {
-				return ActionResultMsg{Message: err.Error(), Details: err.Error(), IsErr: true}
-			}
-			msg := "Created: " + output
-			return ActionResultMsg{Message: msg, Details: msg}
-		}
-
-	case "from-der":
-		if m.input.context == nil {
-			m.input.context = map[string]string{}
-		}
-		m.input.context["output"] = resolveInDir(value)
-		m.input.beginWithValue("text", "Input is private key? (y/N): ", "n", "from-der-key-flag")
-		return m, nil
-
-	case "from-der-key-flag":
-		flagText := strings.TrimSpace(strings.ToLower(value))
-		isKey := flagText == "y" || flagText == "yes" || flagText == "true" || flagText == "1"
-		validFalse := flagText == "" || flagText == "n" || flagText == "no" || flagText == "false" || flagText == "0"
-		if !isKey && !validFalse {
-			m.input.beginWithValue("text", "Input is private key? (y/N): ", value, "from-der-key-flag")
-			m.input.note = "Enter y/n"
-			return m, nil
-		}
-		if isKey {
-			m.input.context["is_key"] = "true"
-			m.input.begin("password", "Private key password (empty for none): ", "from-der-exec")
-			return m, nil
-		}
-		m.input.context["is_key"] = "false"
-		return m.processInputResult("from-der-exec", "")
-
-	case "from-der-exec":
-		output := m.input.context["output"]
-		derPath := m.selectedFile
-		isKey := strings.EqualFold(m.input.context["is_key"], "true")
-		keyPassword := value
-		if !isKey {
-			keyPassword = ""
-		}
-		m.input.context = nil
-		return m, func() tea.Msg {
-			if err := m.engine.FromDER(context.Background(), derPath, output, isKey, keyPassword); err != nil {
-				return ActionResultMsg{Message: err.Error(), Details: err.Error(), IsErr: true}
-			}
-			msg := "Created: " + output
-			return ActionResultMsg{Message: msg, Details: msg}
-		}
-
-	case "to-base64":
-		output := resolveInDir(value)
-		input := m.selectedFile
-		return m, func() tea.Msg {
-			if err := m.engine.ToBase64(context.Background(), input, output); err != nil {
-				return ActionResultMsg{Message: err.Error(), Details: err.Error(), IsErr: true}
-			}
-			msg := "Created: " + output
-			return ActionResultMsg{Message: msg, Details: msg}
-		}
-
-	case "from-base64":
-		output := resolveInDir(value)
-		input := m.selectedFile
-		return m, func() tea.Msg {
-			if err := m.engine.FromBase64(context.Background(), input, output); err != nil {
-				return ActionResultMsg{Message: err.Error(), Details: err.Error(), IsErr: true}
-			}
-			msg := "Created: " + output
-			return ActionResultMsg{Message: msg, Details: msg}
-		}
-
-	case "combine-key-input":
-		m.input.context["key"] = resolveInDir(value)
-		m.input.beginWithValue("text", "Output file: ",
-			filepath.Base(cert.NextAvailablePath(filepath.Join(m.filePane.dir, "combined.pem"))),
-			"combine-output")
-		return m, nil
-
-	case "combine-cert-input":
-		m.input.context["cert"] = resolveInDir(value)
-		m.input.beginWithValue("text", "Output file: ",
-			filepath.Base(cert.NextAvailablePath(filepath.Join(m.filePane.dir, "combined.pem"))),
-			"combine-output")
-		return m, nil
-
-	case "combine-output":
-		if m.input.context == nil {
-			m.input.context = map[string]string{}
-		}
-		m.input.context["output"] = resolveInDir(value)
-		m.input.begin("password", "Private key password (empty for none): ", "combine-key-password")
-		return m, nil
-
-	case "combine-key-password":
-		m.input.context["key_password"] = value
-		m.input.begin("text", "CA bundle path (optional): ", "combine-exec")
-		return m, nil
-
-	case "combine-exec":
-		output := m.input.context["output"]
-		certPath := m.input.context["cert"]
-		keyPath := m.input.context["key"]
-		if certPath == "" {
-			certPath = m.selectedFile
-		}
-		if keyPath == "" {
-			keyPath = m.selectedFile
-		}
-		caPath := ""
-		if strings.TrimSpace(value) != "" {
-			caPath = resolveInDir(value)
-		}
-		keyPassword := m.input.context["key_password"]
-		m.input.context = nil
-		return m, func() tea.Msg {
-			if err := m.engine.CombinePEM(context.Background(), certPath, keyPath, output, caPath, keyPassword); err != nil {
-				return ActionResultMsg{Message: err.Error(), Details: err.Error(), IsErr: true}
-			}
-			msg := "Created: " + output
-			return ActionResultMsg{Message: msg, Details: msg}
-		}
 	}
 
 	return m, nil
@@ -541,10 +266,4 @@ func (m Model) renderInput() string {
 	}
 
 	return statusBarStyle.Render(padWidth(content, innerW))
-}
-
-// pathExistsCheck is a simple existence check for input default suggestions.
-func pathExistsCheck(path string) bool {
-	_, err := os.Stat(path)
-	return err == nil
 }

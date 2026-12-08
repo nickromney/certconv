@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
 
 	"github.com/nickromney/certconv/internal/cert"
 	"github.com/spf13/cobra"
@@ -39,9 +38,7 @@ Requires openssl. Each certificate is written as a separate file.`,
 				return err
 			}
 			if jsonOut {
-				enc := json.NewEncoder(cmd.OutOrStdout())
-				enc.SetEscapeHTML(false)
-				return enc.Encode(result)
+				return writeJSON(cmd, result)
 			}
 			for _, f := range result.CertFiles {
 				success("Certificate: " + f)

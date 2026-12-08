@@ -57,6 +57,10 @@ type CertDetails struct {
 	File     string
 	FileType FileType
 	RawText  string
+
+	// PFXCerts holds the PEM certificates extracted from a PFX input, so callers
+	// that need the chain do not have to run openssl pkcs12 again.
+	PFXCerts []byte `json:"-"`
 }
 
 // ExpiryResult holds the result of an expiry check.

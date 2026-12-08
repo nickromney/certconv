@@ -14,6 +14,7 @@ var (
 	inactiveBorder = lipgloss.Color("#3b4261") // dim for inactive pane
 	successColor   = lipgloss.Color("#9ece6a") // green
 	errorColor     = lipgloss.Color("#f7768e") // red
+	warningColor   = lipgloss.Color("#e0af68") // amber
 
 	// Status bar
 	statusBarStyle = lipgloss.NewStyle().

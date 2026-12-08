@@ -33,12 +33,8 @@ func NewRootCmd(engine *cert.Engine, runTUI func(startDir string) error, buildIn
 		flagNoWarnInlineSecrets bool
 		pathInput               pathInputOptions
 		quickDER                bool
-		quickPassword           string
-		quickPasswordStdin      bool
-		quickPasswordFile       string
-		quickKeyPassword        string
-		quickKeyPasswordStdin   bool
-		quickKeyPasswordFile    string
+		quickPassword           = secretFlag{name: "password"}
+		quickKeyPassword        = secretFlag{name: "key-password"}
 	)
 
 	root := &cobra.Command{}
@@ -51,41 +47,7 @@ func NewRootCmd(engine *cert.Engine, runTUI func(startDir string) error, buildIn
 			if flagTUI {
 				return &ExitError{Code: 2, Msg: "--der cannot be used with --tui"}
 			}
-			if len(args) != 1 {
-				return &ExitError{Code: 2, Msg: "certconv --der requires exactly 1 FILE argument"}
-			}
-
-			inlinePasswordProvided := strings.TrimSpace(quickPassword) != ""
-			inlineKeyPasswordProvided := strings.TrimSpace(quickKeyPassword) != ""
-			pw, err := loadSecret(cmd, quickPassword, quickPasswordStdin, quickPasswordFile, "password", "password-stdin", "password-file")
-			if err != nil {
-				return err
-			}
-			quickPassword = pw
-			kpw, err := loadSecret(cmd, quickKeyPassword, quickKeyPasswordStdin, quickKeyPasswordFile, "key-password", "key-password-stdin", "key-password-file")
-			if err != nil {
-				return err
-			}
-			quickKeyPassword = kpw
-			if inlinePasswordProvided && strings.TrimSpace(quickPassword) != "" && !quickPasswordStdin && strings.TrimSpace(quickPasswordFile) == "" {
-				warnInlineSecretFlag("password")
-			}
-			if inlineKeyPasswordProvided && strings.TrimSpace(quickKeyPassword) != "" && !quickKeyPasswordStdin && strings.TrimSpace(quickKeyPasswordFile) == "" {
-				warnInlineSecretFlag("key-password")
-			}
-
-			input := resolvePath(args[0])
-			if err := requireFile(input); err != nil {
-				return err
-			}
-			out, err := quickDERBytes(context.Background(), engine, input, quickPassword, quickKeyPassword)
-			if err != nil {
-				return err
-			}
-			if _, err := cmd.OutOrStdout().Write(out); err != nil {
-				return err
-			}
-			return nil
+			return runQuickDER(cmd, engine, args, &quickPassword, &quickKeyPassword)
 		}
 
 		if len(args) > 0 {
@@ -178,12 +140,8 @@ stdin and stdout are a TTY. Use subcommands for scripting and pipelines.
 	root.PersistentFlags().BoolVar(&pathInput.pathStdin, "path-stdin", false, "Read missing path args from stdin (newline-delimited)")
 	root.PersistentFlags().BoolVar(&pathInput.path0Stdin, "path0-stdin", false, "Read missing path args from stdin (NUL-delimited)")
 	root.Flags().BoolVarP(&quickDER, "der", "d", false, "Quick convert FILE to DER and write bytes to stdout")
-	root.Flags().StringVar(&quickPassword, "password", "", "Password for quick conversion when reading PFX input")
-	root.Flags().BoolVar(&quickPasswordStdin, "password-stdin", false, "Read quick-conversion password from stdin")
-	root.Flags().StringVar(&quickPasswordFile, "password-file", "", "Read quick-conversion password from file (use '-' for stdin)")
-	root.Flags().StringVar(&quickKeyPassword, "key-password", "", "Private key password for quick conversion when reading key input")
-	root.Flags().BoolVar(&quickKeyPasswordStdin, "key-password-stdin", false, "Read quick-conversion key password from stdin")
-	root.Flags().StringVar(&quickKeyPasswordFile, "key-password-file", "", "Read quick-conversion key password from file (use '-' for stdin)")
+	quickPassword.register(root, "", "Password for quick conversion when reading PFX input", "quick-conversion password")
+	quickKeyPassword.register(root, "", "Private key password for quick conversion when reading key input", "quick-conversion key password")
 
 	root.AddCommand(
 		buildTUICommand(runTUI),
@@ -208,6 +166,32 @@ stdin and stdout are a TTY. Use subcommands for scripting and pipelines.
 	)
 
 	return root
+}
+
+// runQuickDER implements "certconv --der FILE": DER bytes to stdout.
+func runQuickDER(cmd *cobra.Command, engine *cert.Engine, args []string, password, keyPassword *secretFlag) error {
+	if len(args) != 1 {
+		return &ExitError{Code: 2, Msg: "certconv --der requires exactly 1 FILE argument"}
+	}
+	if err := password.load(cmd); err != nil {
+		return err
+	}
+	if err := keyPassword.load(cmd); err != nil {
+		return err
+	}
+	password.warnIfInline()
+	keyPassword.warnIfInline()
+
+	input, err := resolveFile(args[0])
+	if err != nil {
+		return err
+	}
+	out, err := quickDERBytes(context.Background(), engine, input, password.value, keyPassword.value)
+	if err != nil {
+		return err
+	}
+	_, err = cmd.OutOrStdout().Write(out)
+	return err
 }
 
 func buildTUICommand(runTUI func(startDir string) error) *cobra.Command {

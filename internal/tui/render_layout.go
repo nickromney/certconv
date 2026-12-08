@@ -15,18 +15,17 @@ func (m Model) View() string {
 		return "Loading..."
 	}
 
-	panes := m.renderPanes()
-	statusBar := m.renderStatusBar()
-
+	// The action panel replaces the panes, so don't render them underneath it.
 	if m.actionPanel.visible {
-		return m.renderActionPanel(statusBar)
+		return m.renderActionPanel(m.renderStatusBar())
 	}
 
+	panes := m.renderPanes()
 	if m.input.active() {
 		return lipgloss.JoinVertical(lipgloss.Left, panes, m.renderInput())
 	}
 
-	screen := lipgloss.JoinVertical(lipgloss.Left, panes, statusBar)
+	screen := lipgloss.JoinVertical(lipgloss.Left, panes, m.renderStatusBar())
 
 	if m.fzfPanel.visible {
 		panel := m.fzfPanel.View(m.width, max(0, m.height-1), m.fzfListHeight())
@@ -265,122 +264,36 @@ func (m *Model) layoutPanes() {
 }
 
 func (m Model) paneLayout(totalW, totalH int) (fileW, rightW, infoH, contentH int) {
-	if totalH < 0 {
-		totalH = 0
-	}
-
-	// Widths
 	if totalW <= 0 {
 		return 0, 0, 0, 0
 	}
+	fileW, rightW = splitShared(totalW, m.filePanePct, 28, 18, 30)
+	// Right side: prefer ~38% info.
+	infoH, contentH = splitShared(totalH, m.summaryPanePct, 38, 6, 6)
+	return fileW, rightW, infoH, contentH
+}
 
-	pct := m.filePanePct
+// splitShared divides total cells between two panes that share one border
+// cell, so first + second - 1 == total. first gets pct percent (defaultPct when
+// pct is 0); minFirst and minSecond apply once total has room for both.
+func splitShared(total, pct, defaultPct, minFirst, minSecond int) (first, second int) {
+	if total <= 0 {
+		return 0, 0
+	}
 	if pct == 0 {
-		pct = 28
+		pct = defaultPct
 	}
-	fileW = totalW * pct / 100
-	if fileW < 1 {
-		fileW = 1
-	}
-	if fileW > totalW {
-		fileW = totalW
-	}
-
-	// Keep overlap math consistent: fileW + rightW - 1 == totalW.
-	rightW = totalW - fileW + 1
-	if rightW < 1 {
-		rightW = 1
-		fileW = totalW - rightW + 1
-	}
+	first = min(max(total*pct/100, 1), total)
 
 	// Prefer to keep at least "border-only" space for both panes when possible.
-	if totalW >= 3 {
-		if fileW < 2 {
-			fileW = 2
-		}
-		if totalW-fileW+1 < 2 {
-			fileW = totalW - 2 + 1
-		}
-		rightW = totalW - fileW + 1
+	if total >= 3 {
+		first = min(max(first, 2), total-1)
 	}
-
-	// Clamp widths to keep both sides usable on normal terminals.
-	minFileW := 18
-	minRightW := 30
-	if totalW >= (minFileW + minRightW - 1) {
-		if fileW < minFileW {
-			fileW = minFileW
-		}
-		if totalW-fileW+1 < minRightW {
-			fileW = totalW - minRightW + 1
-		}
-		rightW = totalW - fileW + 1
+	// Keep both sides usable on normal terminals.
+	if total >= minFirst+minSecond-1 {
+		first = min(max(first, minFirst), total-minSecond+1)
 	}
-
-	// Heights (right side). Prefer ~38% info, but always fit in totalH.
-	if totalH <= 0 {
-		infoH = 0
-		contentH = 0
-	} else {
-		pct := m.summaryPanePct
-		if pct == 0 {
-			pct = 38
-		}
-		infoH = totalH * pct / 100
-		if infoH < 1 {
-			infoH = 1
-		}
-		if infoH > totalH {
-			infoH = totalH
-		}
-
-		// Keep overlap math consistent: infoH + contentH - 1 == totalH.
-		contentH = totalH - infoH + 1
-		if contentH < 1 {
-			contentH = 1
-			infoH = totalH - contentH + 1
-		}
-
-		// Prefer to keep at least "border-only" space for both panes when possible.
-		if totalH >= 3 {
-			if infoH < 2 {
-				infoH = 2
-			}
-			if totalH-infoH+1 < 2 {
-				infoH = totalH - 2 + 1
-			}
-			contentH = totalH - infoH + 1
-		}
-
-		// Clamp heights to keep both sides usable on normal terminals.
-		minInfoH := 6
-		minContentH := 6
-		if totalH >= (minInfoH + minContentH - 1) {
-			if infoH < minInfoH {
-				infoH = minInfoH
-			}
-			if totalH-infoH+1 < minContentH {
-				infoH = totalH - minContentH + 1
-			}
-			contentH = totalH - infoH + 1
-		}
-	}
-
-	// Final clamp to avoid negative sizes on tiny terminals.
-	if fileW < 1 {
-		fileW = 1
-	}
-	if rightW < 1 {
-		rightW = 1
-	}
-	if infoH < 0 {
-		infoH = 0
-	}
-	if contentH < 0 {
-		contentH = 0
-	}
-
-	return fileW, rightW, infoH, contentH
+	return first, total - first + 1
 }
 
 func (m Model) renderStatusBar() string {

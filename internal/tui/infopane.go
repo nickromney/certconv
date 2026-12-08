@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
@@ -212,6 +213,8 @@ func (ip *infoPane) renderSummary() string {
 
 	kvs := ip.summaryKVs()
 	colW := kvColumnWidth(kvs)
+	before, after := s.Validity(time.Now())
+	notes := map[string]cert.ValidityNote{"Not Before": before, "Not After": after}
 
 	var lines []string
 	for _, kv := range kvs {
@@ -222,7 +225,11 @@ func (ip *infoPane) renderSummary() string {
 		label := fmt.Sprintf("%-*s", colW, kv.key+":")
 		k := infoKeyStyle.Render(label)
 		v := infoValueStyle.Render("  " + kv.value)
-		lines = append(lines, k+v)
+		line := k + v
+		if note := notes[kv.key]; note.Text != "" {
+			line += "  " + renderValidityNote(note)
+		}
+		lines = append(lines, line)
 	}
 
 	if strings.TrimSpace(ip.autoKeyStatus) != "" {
@@ -242,33 +249,7 @@ func (ip *infoPane) renderSummary() string {
 }
 
 func (ip *infoPane) Update(msg tea.Msg) tea.Cmd {
-	var cmd tea.Cmd
-	switch msg := msg.(type) {
-	case tea.KeyMsg:
-		switch msg.String() {
-		case "j", "down":
-			ip.viewport.ScrollDown(1)
-		case "k", "up":
-			ip.viewport.ScrollUp(1)
-		case "ctrl+d":
-			ip.viewport.HalfPageDown()
-		case "ctrl+u":
-			ip.viewport.HalfPageUp()
-		case "pgdown":
-			ip.viewport.PageDown()
-		case "pgup":
-			ip.viewport.PageUp()
-		case "G":
-			ip.viewport.GotoBottom()
-		case "g":
-			ip.viewport.GotoTop()
-		default:
-			ip.viewport, cmd = ip.viewport.Update(msg)
-		}
-	default:
-		ip.viewport, cmd = ip.viewport.Update(msg)
-	}
-	return cmd
+	return updateScroll(&ip.viewport, msg)
 }
 
 func (ip *infoPane) View(focused bool) string {

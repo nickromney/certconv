@@ -196,6 +196,7 @@ func (e *Engine) Details(ctx context.Context, path string, password string) (*Ce
 		if err != nil {
 			return d, fmt.Errorf("read pfx: %w", pfxReadError(err, stderr))
 		}
+		d.PFXCerts = pemOut
 		tmp, err := os.CreateTemp("", "certconv-*.pem")
 		if err != nil {
 			return d, err

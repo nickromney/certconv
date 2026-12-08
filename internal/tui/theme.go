@@ -19,6 +19,7 @@ type Theme struct {
 	InactiveBorder lipgloss.Color
 	Success        lipgloss.Color
 	Error          lipgloss.Color
+	Warning        lipgloss.Color
 }
 
 // Built-in themes. The default is Tokyo Night (the original palette).
@@ -35,6 +36,7 @@ var themeDefault = Theme{
 	InactiveBorder: lipgloss.Color("#3b4261"), // dim
 	Success:        lipgloss.Color("#9ece6a"), // green
 	Error:          lipgloss.Color("#f7768e"), // red
+	Warning:        lipgloss.Color("#e0af68"), // amber
 }
 
 // GitHub/Primer theme variants (colours taken from @primer/primitives v11.4.0
@@ -52,6 +54,7 @@ var themeGitHubDark = Theme{
 	InactiveBorder: lipgloss.Color("#3d444d"),
 	Success:        lipgloss.Color("#3fb950"),
 	Error:          lipgloss.Color("#f85149"),
+	Warning:        lipgloss.Color("#d29922"),
 }
 
 var themeGitHubDarkHighContrast = Theme{
@@ -66,6 +69,7 @@ var themeGitHubDarkHighContrast = Theme{
 	InactiveBorder: lipgloss.Color("#b7bdc8"),
 	Success:        lipgloss.Color("#2bd853"),
 	Error:          lipgloss.Color("#ff9492"),
+	Warning:        lipgloss.Color("#ffb757"), // orange: PaneText is already yellow
 }
 
 // Terminal-adaptive theme using ANSI base colours. These indices map to the
@@ -80,6 +84,7 @@ var themeTerminal = Theme{
 	InactiveBorder: lipgloss.Color("8"),  // bright black/gray
 	Success:        lipgloss.Color("10"), // bright green
 	Error:          lipgloss.Color("9"),  // bright red
+	Warning:        lipgloss.Color("3"),  // yellow
 }
 
 // ThemeByName returns a named theme. Falls back to default for unknown names.
@@ -123,6 +128,7 @@ func ApplyTheme(t Theme) {
 	inactiveBorder = t.InactiveBorder
 	successColor = t.Success
 	errorColor = t.Error
+	warningColor = t.Warning
 
 	statusBarStyle = lipgloss.NewStyle().
 		Foreground(textColor).

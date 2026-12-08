@@ -169,23 +169,23 @@ func (cp *contentPane) HasDetails() bool {
 }
 
 func (cp *contentPane) HasModulus() bool {
-	return strings.TrimSpace(cp.modulusText) != "" || strings.TrimSpace(cp.modulusErr) != ""
+	return hasDerived(cp.modulusText, cp.modulusErr)
 }
 
 func (cp *contentPane) HasOneLine() bool {
-	return strings.TrimSpace(cp.oneLineText) != "" || strings.TrimSpace(cp.oneLineErr) != ""
+	return hasDerived(cp.oneLineText, cp.oneLineErr)
 }
 
 func (cp *contentPane) HasBase64() bool {
-	return strings.TrimSpace(cp.base64Text) != "" || strings.TrimSpace(cp.base64Err) != ""
+	return hasDerived(cp.base64Text, cp.base64Err)
 }
 
 func (cp *contentPane) HasDERBase64() bool {
-	return strings.TrimSpace(cp.derBase64Text) != "" || strings.TrimSpace(cp.derBase64Err) != ""
+	return hasDerived(cp.derBase64Text, cp.derBase64Err)
 }
 
 func (cp *contentPane) HasPFXBase64() bool {
-	return strings.TrimSpace(cp.pfxBase64Text) != "" || strings.TrimSpace(cp.pfxBase64Err) != ""
+	return hasDerived(cp.pfxBase64Text, cp.pfxBase64Err)
 }
 
 func (cp *contentPane) SetContent(title, content string) {
@@ -206,128 +206,77 @@ func (cp *contentPane) SetDetails(text string) {
 	}
 }
 
-func (cp *contentPane) SetModulus(text string) {
-	cp.modulusText = text
-	cp.modulusErr = ""
+// hasDerived reports whether an on-demand view has been generated, or failed.
+func hasDerived(text, errText string) bool {
+	return strings.TrimSpace(text) != "" || strings.TrimSpace(errText) != ""
+}
+
+// setDerived stores the outcome of an on-demand view and redraws it if visible.
+func (cp *contentPane) setDerived(mode contentPaneMode, textField, errField *string, text, errText string) {
+	*textField = text
+	*errField = errText
 	cp.loading = false
-	if cp.mode == contentPaneModeModulus {
+	if cp.mode == mode {
 		cp.refreshViewport(true)
 	}
+}
+
+func (cp *contentPane) SetModulus(text string) {
+	cp.setDerived(contentPaneModeModulus, &cp.modulusText, &cp.modulusErr, text, "")
 }
 
 func (cp *contentPane) HasParsed() bool {
-	return strings.TrimSpace(cp.parsedText) != "" || strings.TrimSpace(cp.parsedErr) != ""
+	return hasDerived(cp.parsedText, cp.parsedErr)
 }
 
 func (cp *contentPane) SetParsed(text string) {
-	cp.parsedText = text
-	cp.parsedErr = ""
-	cp.loading = false
-	if cp.mode == contentPaneModeParsed {
-		cp.refreshViewport(true)
-	}
+	cp.setDerived(contentPaneModeParsed, &cp.parsedText, &cp.parsedErr, text, "")
 }
 
 func (cp *contentPane) SetParsedError(err string) {
-	cp.parsedText = ""
-	cp.parsedErr = err
-	cp.loading = false
-	if cp.mode == contentPaneModeParsed {
-		cp.refreshViewport(true)
-	}
+	cp.setDerived(contentPaneModeParsed, &cp.parsedText, &cp.parsedErr, "", err)
 }
 
 func (cp *contentPane) SetModulusError(err string) {
-	cp.modulusText = ""
-	cp.modulusErr = err
-	cp.loading = false
-	if cp.mode == contentPaneModeModulus {
-		cp.refreshViewport(true)
-	}
+	cp.setDerived(contentPaneModeModulus, &cp.modulusText, &cp.modulusErr, "", err)
 }
 
 func (cp *contentPane) SetOneLine(text string) {
-	cp.oneLineText = text
-	cp.oneLineAlreadySingleLine = false
-	cp.oneLineErr = ""
-	cp.loading = false
-	if cp.mode == contentPaneModeOneLine {
-		cp.refreshViewport(true)
-	}
+	cp.SetOneLineWithMeta(text, false)
 }
 
 func (cp *contentPane) SetOneLineWithMeta(text string, alreadySingleLine bool) {
-	cp.oneLineText = text
 	cp.oneLineAlreadySingleLine = alreadySingleLine
-	cp.oneLineErr = ""
-	cp.loading = false
-	if cp.mode == contentPaneModeOneLine {
-		cp.refreshViewport(true)
-	}
+	cp.setDerived(contentPaneModeOneLine, &cp.oneLineText, &cp.oneLineErr, text, "")
 }
 
 func (cp *contentPane) SetOneLineError(err string) {
-	cp.oneLineText = ""
 	cp.oneLineAlreadySingleLine = false
-	cp.oneLineErr = err
-	cp.loading = false
-	if cp.mode == contentPaneModeOneLine {
-		cp.refreshViewport(true)
-	}
+	cp.setDerived(contentPaneModeOneLine, &cp.oneLineText, &cp.oneLineErr, "", err)
 }
 
 func (cp *contentPane) SetBase64(text string) {
-	cp.base64Text = text
-	cp.base64Err = ""
-	cp.loading = false
-	if cp.mode == contentPaneModeBase64 {
-		cp.refreshViewport(true)
-	}
+	cp.setDerived(contentPaneModeBase64, &cp.base64Text, &cp.base64Err, text, "")
 }
 
 func (cp *contentPane) SetBase64Error(err string) {
-	cp.base64Text = ""
-	cp.base64Err = err
-	cp.loading = false
-	if cp.mode == contentPaneModeBase64 {
-		cp.refreshViewport(true)
-	}
+	cp.setDerived(contentPaneModeBase64, &cp.base64Text, &cp.base64Err, "", err)
 }
 
 func (cp *contentPane) SetDERBase64(text string) {
-	cp.derBase64Text = text
-	cp.derBase64Err = ""
-	cp.loading = false
-	if cp.mode == contentPaneModeDERBase64 {
-		cp.refreshViewport(true)
-	}
+	cp.setDerived(contentPaneModeDERBase64, &cp.derBase64Text, &cp.derBase64Err, text, "")
 }
 
 func (cp *contentPane) SetDERBase64Error(err string) {
-	cp.derBase64Text = ""
-	cp.derBase64Err = err
-	cp.loading = false
-	if cp.mode == contentPaneModeDERBase64 {
-		cp.refreshViewport(true)
-	}
+	cp.setDerived(contentPaneModeDERBase64, &cp.derBase64Text, &cp.derBase64Err, "", err)
 }
 
 func (cp *contentPane) SetPFXBase64(text string) {
-	cp.pfxBase64Text = text
-	cp.pfxBase64Err = ""
-	cp.loading = false
-	if cp.mode == contentPaneModePFXBase64 {
-		cp.refreshViewport(true)
-	}
+	cp.setDerived(contentPaneModePFXBase64, &cp.pfxBase64Text, &cp.pfxBase64Err, text, "")
 }
 
 func (cp *contentPane) SetPFXBase64Error(err string) {
-	cp.pfxBase64Text = ""
-	cp.pfxBase64Err = err
-	cp.loading = false
-	if cp.mode == contentPaneModePFXBase64 {
-		cp.refreshViewport(true)
-	}
+	cp.setDerived(contentPaneModePFXBase64, &cp.pfxBase64Text, &cp.pfxBase64Err, "", err)
 }
 
 func (cp *contentPane) SetLastAction(text string, isErr bool) {
@@ -344,33 +293,7 @@ func (cp *contentPane) SetLoading() {
 }
 
 func (cp *contentPane) Update(msg tea.Msg) tea.Cmd {
-	var cmd tea.Cmd
-	switch msg := msg.(type) {
-	case tea.KeyMsg:
-		switch msg.String() {
-		case "j", "down":
-			cp.viewport.ScrollDown(1)
-		case "k", "up":
-			cp.viewport.ScrollUp(1)
-		case "ctrl+d":
-			cp.viewport.HalfPageDown()
-		case "ctrl+u":
-			cp.viewport.HalfPageUp()
-		case "pgdown":
-			cp.viewport.PageDown()
-		case "pgup":
-			cp.viewport.PageUp()
-		case "G":
-			cp.viewport.GotoBottom()
-		case "g":
-			cp.viewport.GotoTop()
-		default:
-			cp.viewport, cmd = cp.viewport.Update(msg)
-		}
-	default:
-		cp.viewport, cmd = cp.viewport.Update(msg)
-	}
-	return cmd
+	return updateScroll(&cp.viewport, msg)
 }
 
 func (cp *contentPane) View(focused bool) string {
@@ -511,78 +434,69 @@ func (cp *contentPane) refreshViewport(resetScroll bool) {
 		return
 	}
 
-	var text string
-	switch cp.mode {
-	case contentPaneModeContent:
-		text = cp.contentText
-	case contentPaneModeDetails:
-		text = cp.detailsViewText(cp.detailsText)
-	case contentPaneModeDetailsNoBag:
-		text = cp.detailsViewText(cp.detailsNoBagText)
-	case contentPaneModeModulus:
-		if strings.TrimSpace(cp.modulusErr) != "" {
-			text = errorStyle.Render(cp.modulusErr)
-		} else if strings.TrimSpace(cp.modulusText) == "" {
-			text = lipgloss.NewStyle().Foreground(paneDimColor).Render("Not generated. Cycle views to generate.")
-		} else {
-			text = cp.modulusText
-		}
-	case contentPaneModeParsed:
-		if strings.TrimSpace(cp.parsedErr) != "" {
-			text = errorStyle.Render(cp.parsedErr)
-		} else if strings.TrimSpace(cp.parsedText) == "" {
-			text = lipgloss.NewStyle().Foreground(paneDimColor).Render("Not generated. Cycle views to generate.")
-		} else {
-			text = cp.parsedText
-		}
-	case contentPaneModeOneLine:
-		if strings.TrimSpace(cp.oneLineErr) != "" {
-			text = errorStyle.Render(cp.oneLineErr)
-		} else if strings.TrimSpace(cp.oneLineText) == "" {
-			text = lipgloss.NewStyle().Foreground(paneDimColor).Render("Not generated. Cycle views to generate.")
-		} else if cp.oneLineAlreadySingleLine {
-			// If the file is already one line, show a wrapped view for readability.
-			// Copy still uses the exact single-line string.
-			wrapped := wrapFixed(cp.oneLineText, cp.oneLineWrapWidth)
-			note := lipgloss.NewStyle().Foreground(paneDimColor).Render(
-				"Already single-line; wrapped to " + strconv.Itoa(cp.oneLineWrapWidth) + " columns for display. Copy keeps the single line.",
-			)
-			text = wrapped + "\n\n" + note
-		} else {
-			text = cp.oneLineText
-		}
-	case contentPaneModeBase64:
-		if strings.TrimSpace(cp.base64Err) != "" {
-			text = errorStyle.Render(cp.base64Err)
-		} else if strings.TrimSpace(cp.base64Text) == "" {
-			text = lipgloss.NewStyle().Foreground(paneDimColor).Render("Not generated. Cycle views to generate.")
-		} else {
-			text = cp.wrappedBase64View(cp.base64Text, "Wrapped for display. Copy keeps a single line.")
-		}
-	case contentPaneModeDERBase64:
-		if strings.TrimSpace(cp.derBase64Err) != "" {
-			text = errorStyle.Render(cp.derBase64Err)
-		} else if strings.TrimSpace(cp.derBase64Text) == "" {
-			text = lipgloss.NewStyle().Foreground(paneDimColor).Render("Not generated. Cycle views to generate.")
-		} else {
-			text = cp.wrappedBase64View(cp.derBase64Text, "DER preview. Wrapped for display; copy keeps a single line.")
-		}
-	case contentPaneModePFXBase64:
-		if strings.TrimSpace(cp.pfxBase64Err) != "" {
-			text = errorStyle.Render(cp.pfxBase64Err)
-		} else if strings.TrimSpace(cp.pfxBase64Text) == "" {
-			text = lipgloss.NewStyle().Foreground(paneDimColor).Render("Not generated. Cycle views to generate.")
-		} else {
-			text = cp.wrappedBase64View(cp.pfxBase64Text, "PFX preview (export password: empty). Wrapped for display; copy keeps a single line.")
-		}
-	default:
-		text = ""
-	}
-
-	cp.viewport.SetContent(text)
+	cp.viewport.SetContent(cp.viewText())
 	if resetScroll {
 		cp.viewport.GotoTop()
 	}
+}
+
+// viewText renders the current mode for display.
+func (cp *contentPane) viewText() string {
+	switch cp.mode {
+	case contentPaneModeContent:
+		return cp.contentText
+	case contentPaneModeDetails:
+		return cp.detailsViewText(cp.detailsText)
+	case contentPaneModeDetailsNoBag:
+		return cp.detailsViewText(cp.detailsNoBagText)
+	case contentPaneModeModulus:
+		return derivedView(cp.modulusText, cp.modulusErr, nil)
+	case contentPaneModeParsed:
+		return derivedView(cp.parsedText, cp.parsedErr, nil)
+	case contentPaneModeOneLine:
+		return derivedView(cp.oneLineText, cp.oneLineErr, cp.oneLineView)
+	case contentPaneModeBase64:
+		return derivedView(cp.base64Text, cp.base64Err, func(s string) string {
+			return cp.wrappedBase64View(s, "Wrapped for display. Copy keeps a single line.")
+		})
+	case contentPaneModeDERBase64:
+		return derivedView(cp.derBase64Text, cp.derBase64Err, func(s string) string {
+			return cp.wrappedBase64View(s, "DER preview. Wrapped for display; copy keeps a single line.")
+		})
+	case contentPaneModePFXBase64:
+		return derivedView(cp.pfxBase64Text, cp.pfxBase64Err, func(s string) string {
+			return cp.wrappedBase64View(s, "PFX preview (export password: empty). Wrapped for display; copy keeps a single line.")
+		})
+	default:
+		return ""
+	}
+}
+
+// derivedView renders an on-demand view: its error, a placeholder until it has
+// been generated, or its text through format (nil shows the text as is).
+func derivedView(text, errText string, format func(string) string) string {
+	switch {
+	case strings.TrimSpace(errText) != "":
+		return errorStyle.Render(errText)
+	case strings.TrimSpace(text) == "":
+		return lipgloss.NewStyle().Foreground(paneDimColor).Render("Not generated. Cycle views to generate.")
+	case format == nil:
+		return text
+	default:
+		return format(text)
+	}
+}
+
+func (cp *contentPane) oneLineView(text string) string {
+	if !cp.oneLineAlreadySingleLine {
+		return text
+	}
+	// If the file is already one line, show a wrapped view for readability.
+	// Copy still uses the exact single-line string.
+	note := lipgloss.NewStyle().Foreground(paneDimColor).Render(
+		"Already single-line; wrapped to " + strconv.Itoa(cp.oneLineWrapWidth) + " columns for display. Copy keeps the single line.",
+	)
+	return wrapFixed(text, cp.oneLineWrapWidth) + "\n\n" + note
 }
 
 func (cp *contentPane) wrappedBase64View(s string, note string) string {

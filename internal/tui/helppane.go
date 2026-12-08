@@ -40,33 +40,7 @@ func (hp *helpPane) SetContent(content string) {
 }
 
 func (hp *helpPane) Update(msg tea.Msg) tea.Cmd {
-	var cmd tea.Cmd
-	switch msg := msg.(type) {
-	case tea.KeyMsg:
-		switch msg.String() {
-		case "j", "down":
-			hp.viewport.ScrollDown(1)
-		case "k", "up":
-			hp.viewport.ScrollUp(1)
-		case "ctrl+d":
-			hp.viewport.HalfPageDown()
-		case "ctrl+u":
-			hp.viewport.HalfPageUp()
-		case "pgdown":
-			hp.viewport.PageDown()
-		case "pgup":
-			hp.viewport.PageUp()
-		case "G":
-			hp.viewport.GotoBottom()
-		case "g":
-			hp.viewport.GotoTop()
-		default:
-			hp.viewport, cmd = hp.viewport.Update(msg)
-		}
-	default:
-		hp.viewport, cmd = hp.viewport.Update(msg)
-	}
-	return cmd
+	return updateScroll(&hp.viewport, msg)
 }
 
 func (hp *helpPane) View(_ bool) string {

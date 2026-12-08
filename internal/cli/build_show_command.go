@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"strings"
@@ -13,9 +12,7 @@ import (
 )
 
 func buildShowCommand(engine *cert.Engine, pathInput *pathInputOptions) *cobra.Command {
-	var password string
-	var passwordStdin bool
-	var passwordFile string
+	password := secretFlag{name: "password"}
 	var jsonOut bool
 	cmd := &cobra.Command{
 		Use:   "show FILE",
@@ -28,42 +25,33 @@ func buildShowCommand(engine *cert.Engine, pathInput *pathInputOptions) *cobra.C
 			}
 			args = resolvedArgs
 
-			inlineProvided := strings.TrimSpace(password) != ""
-			pw, err := loadSecret(cmd, password, passwordStdin, passwordFile, "password", "password-stdin", "password-file")
-			if err != nil {
+			if err := password.load(cmd); err != nil {
 				return err
 			}
-			password = pw
-			if inlineProvided && strings.TrimSpace(password) != "" && !passwordStdin && strings.TrimSpace(passwordFile) == "" {
-				warnInlineSecretFlag("password")
-			}
+			password.warnIfInline()
 
 			path := resolvePath(args[0])
 			if err := requireFile(path); err != nil {
 				return err
 			}
 
-			s, err := fastSummary(path, password)
+			s, err := fastSummary(path, password.value)
 			if err != nil || s == nil {
-				s, err = engine.Summary(context.Background(), path, password)
+				s, err = engine.Summary(context.Background(), path, password.value)
 				if err != nil {
 					return err
 				}
 			}
 
 			if jsonOut {
-				enc := json.NewEncoder(cmd.OutOrStdout())
-				enc.SetEscapeHTML(false)
-				return enc.Encode(s)
+				return writeJSON(cmd, s)
 			}
 
 			printSummaryHuman(s)
 			return nil
 		},
 	}
-	cmd.Flags().StringVarP(&password, "password", "p", "", "PFX password")
-	cmd.Flags().BoolVar(&passwordStdin, "password-stdin", false, "Read PFX password from stdin")
-	cmd.Flags().StringVar(&passwordFile, "password-file", "", "Read PFX password from file (use '-' for stdin)")
+	password.register(cmd, "p", "PFX password", "PFX password")
 	cmd.Flags().BoolVar(&jsonOut, "json", false, "Output JSON")
 	return cmd
 }
@@ -124,6 +112,10 @@ func printSummaryHuman(s *cert.CertSummary) {
 		if s.NotAfter != "" {
 			kv("Not After", s.NotAfter)
 		}
+		// Keep the dates as they are for scripts; flag problems on their own line.
+		if status := validityStatus(s, time.Now()); status != "" {
+			kv("Status", status)
+		}
 		if s.Serial != "" {
 			kv("Serial", s.Serial)
 		}
@@ -131,10 +123,26 @@ func printSummaryHuman(s *cert.CertSummary) {
 	fmt.Fprintln(outStdout)
 }
 
+// validityStatus describes a problem with the certificate's validity dates, or
+// returns "" if there is none.
+func validityStatus(s *cert.CertSummary, now time.Time) string {
+	before, after := s.Validity(now)
+	note := after
+	if before.Invalid && !after.Invalid {
+		note = before
+	}
+	if note.Text == "" {
+		return ""
+	}
+	color := "\033[0;33m"
+	if note.Invalid {
+		color = "\033[0;31m"
+	}
+	return colorSeq(color) + note.Text + colorSeq("\033[0m")
+}
+
 func buildShowFullCommand(engine *cert.Engine, pathInput *pathInputOptions) *cobra.Command {
-	var password string
-	var passwordStdin bool
-	var passwordFile string
+	password := secretFlag{name: "password"}
 	cmd := &cobra.Command{
 		Use:   "show-full FILE",
 		Short: "Show full certificate details",
@@ -146,22 +154,17 @@ func buildShowFullCommand(engine *cert.Engine, pathInput *pathInputOptions) *cob
 			}
 			args = resolvedArgs
 
-			inlineProvided := strings.TrimSpace(password) != ""
-			pw, err := loadSecret(cmd, password, passwordStdin, passwordFile, "password", "password-stdin", "password-file")
-			if err != nil {
+			if err := password.load(cmd); err != nil {
 				return err
 			}
-			password = pw
-			if inlineProvided && strings.TrimSpace(password) != "" && !passwordStdin && strings.TrimSpace(passwordFile) == "" {
-				warnInlineSecretFlag("password")
-			}
+			password.warnIfInline()
 
 			path := resolvePath(args[0])
 			if err := requireFile(path); err != nil {
 				return err
 			}
 
-			d, err := engine.Details(context.Background(), path, password)
+			d, err := engine.Details(context.Background(), path, password.value)
 			if err != nil {
 				return err
 			}
@@ -170,8 +173,6 @@ func buildShowFullCommand(engine *cert.Engine, pathInput *pathInputOptions) *cob
 			return nil
 		},
 	}
-	cmd.Flags().StringVarP(&password, "password", "p", "", "PFX password")
-	cmd.Flags().BoolVar(&passwordStdin, "password-stdin", false, "Read PFX password from stdin")
-	cmd.Flags().StringVar(&passwordFile, "password-file", "", "Read PFX password from file (use '-' for stdin)")
+	password.register(cmd, "p", "PFX password", "PFX password")
 	return cmd
 }

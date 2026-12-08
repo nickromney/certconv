@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -45,10 +44,7 @@ Pure Go — no external tools required (mkcert is used only for CAROOT discovery
 			}
 
 			if jsonOut {
-				enc := json.NewEncoder(cmd.OutOrStdout())
-				enc.SetEscapeHTML(false)
-				enc.SetIndent("", "  ")
-				return enc.Encode(result)
+				return writeJSONIndent(cmd, result)
 			}
 
 			if len(result.Entries) == 0 {

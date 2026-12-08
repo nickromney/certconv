@@ -268,8 +268,8 @@ borders are active if either adjacent pane is focused.
 
 ### Input FSM
 
-Multi-step actions (e.g., "convert to PFX" needs key path, output path, and
-password) are driven by a lightweight state machine in `inputfsm.go`. The
+Multi-step checks (e.g., "match keys" needs a key path, then its password) are
+driven by a lightweight state machine in `inputfsm.go`. The
 `inputState` struct tracks the current mode, prompt, accumulated value, and a
 `context` map that carries values between steps. Each step returns a new
 action string that `processInputResult` dispatches on.
@@ -277,21 +277,16 @@ action string that `processInputResult` dispatches on.
 Password input renders as `*` characters. `ctrl+u` clears the input. `esc`
 cancels.
 
-### Context usage: reads vs. writes
+### Context usage: loads vs. checks
 
-Read-only commands in `app.go` (summary, details, modulus, parsed, base64
+The TUI is read-only; conversions are CLI-only. Its pane loads (summary, details, modulus, parsed, base64
 previews) use `m.ctx()`, which is wired to the cancellable `loadCtx`. When
 the user scrolls to a different file, the previous context is cancelled and
 in-flight openssl processes are killed.
 
-Write commands in `inputfsm.go` (to-pfx, from-pfx, to-der, from-der,
-to-base64, from-base64, combine) deliberately use `context.Background()`
-instead. This is intentional: a conversion that has already started writing
-to a temp file should not be cancelled mid-flight. A cancelled write could
-leave a partial temp file or, worse, race with the `commitTempFile` link
-step. The tradeoff is that a conversion continues even if the user navigates
-away, but since conversions are fast and the result is a new file (never an
-overwrite), this is the safer default.
+The checks in `inputfsm.go` (expiry, match, verify) use
+`context.Background()`, so one the user has started runs to completion even if
+they navigate to another file.
 
 ### Temp file permissions
 

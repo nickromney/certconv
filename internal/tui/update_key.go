@@ -401,33 +401,17 @@ func (m *Model) maybeClearCopyStatus(key string) {
 	}
 
 	switch key {
-	// Pane switching.
-	case "tab", "shift+tab", "1", "2", "3":
-		m.statusMsg = ""
-		m.statusIsErr = false
-		m.statusAutoClearOnNav = false
-		return
-
-	case "z":
-		m.statusMsg = ""
-		m.statusIsErr = false
-		m.statusAutoClearOnNav = false
-		return
-
-	// View switching.
-	case m.keyNextView, m.keyPrevView:
-		m.statusMsg = ""
-		m.statusIsErr = false
-		m.statusAutoClearOnNav = false
-		return
-
-	// Common navigation keys across panes.
-	case "up", "down", "j", "k", "pgup", "pgdown", "ctrl+u", "ctrl+d", "g", "G", "h", "l", "left", "right", "enter",
+	case
+		// Pane switching and zoom.
+		"tab", "shift+tab", "1", "2", "3", "z",
+		// View switching.
+		m.keyNextView, m.keyPrevView,
+		// Common navigation keys across panes.
+		"up", "down", "j", "k", "pgup", "pgdown", "ctrl+u", "ctrl+d", "g", "G", "h", "l", "left", "right", "enter",
 		m.keyResizeFileLess, m.keyResizeFileMore, m.keyResizeSummaryLess, m.keyResizeSummaryMore,
 		"ctrl+left", "ctrl+right", "ctrl+up", "ctrl+down":
 		m.statusMsg = ""
 		m.statusIsErr = false
 		m.statusAutoClearOnNav = false
-		return
 	}
 }
