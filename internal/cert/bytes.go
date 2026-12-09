@@ -52,6 +52,11 @@ func DetectTypeFromNameAndBytes(name string, data []byte) FileType {
 	if hasPublicKeyMarkerBytes(data) || hasOpenSSHPublicKeyMarkerBytes(data) {
 		return FileTypePublicKey
 	}
+	if ext == ".key" {
+		// Same fallback as DetectType: trust the extension when the content
+		// has no marker we recognise (OpenSSH or otherwise unusual keys).
+		return FileTypeKey
+	}
 	if _, err := x509.ParseCertificate(data); err == nil {
 		return FileTypeDER
 	}
@@ -59,11 +64,6 @@ func DetectTypeFromNameAndBytes(name string, data []byte) FileType {
 		return FileTypeBase64
 	}
 	return FileTypeUnknown
-}
-
-// SummaryFromBytes returns a pure-Go summary for browser and API use.
-func SummaryFromBytes(name string, data []byte) (*CertSummary, error) {
-	return SummaryFromBytesWithPassword(name, data, "")
 }
 
 // SummaryFromBytesWithPassword returns a pure-Go summary for browser and API
@@ -115,58 +115,6 @@ func SummaryFromBytesWithPassword(name string, data []byte, password string) (*C
 	}
 }
 
-// LintBytes parses certificate bytes and runs lint rules.
-func LintBytes(name string, data []byte) (*LintResult, error) {
-	return LintBytesWithPassword(name, data, "")
-}
-
-// LintBytesWithPassword parses certificate bytes and runs lint rules,
-// including extracting the leaf certificate from password-protected PFX/P12
-// containers.
-func LintBytesWithPassword(name string, data []byte, password string) (*LintResult, error) {
-	ft := DetectTypeFromNameAndBytes(name, data)
-
-	if ft == FileTypePFX {
-		c, _, err := ParsePFXCertificates(data, password)
-		if err != nil {
-			return nil, err
-		}
-		issues := LintCertificate(c)
-		return &LintResult{
-			File:   name,
-			Issues: issues,
-			Clean:  len(issues) == 0,
-		}, nil
-	}
-
-	c, err := ParseCertBytes(data)
-	if err != nil {
-		return nil, err
-	}
-	issues := LintCertificate(c)
-	return &LintResult{
-		File:   name,
-		Issues: issues,
-		Clean:  len(issues) == 0,
-	}, nil
-}
-
-// CountPEMCertificates returns the number of CERTIFICATE blocks in PEM data.
-func CountPEMCertificates(data []byte) int {
-	count := 0
-	rest := data
-	for {
-		block, r := pem.Decode(rest)
-		if block == nil {
-			return count
-		}
-		rest = r
-		if block.Type == "CERTIFICATE" {
-			count++
-		}
-	}
-}
-
 // ParsePFXCertificates extracts the primary certificate and any additional
 // chain certificates from a DER-encoded PKCS#12/PFX container.
 func ParsePFXCertificates(data []byte, password string) (*x509.Certificate, []*x509.Certificate, error) {
@@ -186,87 +134,6 @@ func ParsePFXCertificates(data []byte, password string) (*x509.Certificate, []*x
 	}
 
 	return nil, nil, classifyPFXBytesError(err, trustErr)
-}
-
-// ExtractPFXToPEM extracts the private key, leaf certificate, and CA
-// certificates from a PKCS#12/PFX container and returns them as a combined
-// PEM document.
-func ExtractPFXToPEM(data []byte, password string) ([]byte, error) {
-	privateKey, leafCert, caCerts, err := pkcs12.DecodeChain(data, password)
-	if err != nil {
-		if errors.Is(err, pkcs12.ErrIncorrectPassword) || errors.Is(err, pkcs12.ErrDecryption) {
-			return nil, fmt.Errorf("%w: %s", ErrPFXIncorrectPassword, err.Error())
-		}
-		return nil, fmt.Errorf("failed to decode PFX: %w", err)
-	}
-
-	var buf bytes.Buffer
-
-	buf.WriteString("# Leaf Certificate\n")
-	if err := pem.Encode(&buf, &pem.Block{Type: "CERTIFICATE", Bytes: leafCert.Raw}); err != nil {
-		return nil, fmt.Errorf("failed to encode leaf certificate: %w", err)
-	}
-
-	if privateKey != nil {
-		keyDER, err := x509.MarshalPKCS8PrivateKey(privateKey)
-		if err != nil {
-			return nil, fmt.Errorf("failed to marshal private key: %w", err)
-		}
-		buf.WriteString("\n# Private Key\n")
-		if err := pem.Encode(&buf, &pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}); err != nil {
-			return nil, fmt.Errorf("failed to encode private key: %w", err)
-		}
-	}
-
-	if len(caCerts) > 0 {
-		buf.WriteString("\n# CA Certificates\n")
-		for _, ca := range caCerts {
-			if err := pem.Encode(&buf, &pem.Block{Type: "CERTIFICATE", Bytes: ca.Raw}); err != nil {
-				return nil, fmt.Errorf("failed to encode CA certificate: %w", err)
-			}
-		}
-	}
-
-	return buf.Bytes(), nil
-}
-
-// CheckExpiry returns a human-readable expiry status for the first certificate
-// found in the input (PEM, DER, or PFX).
-func CheckExpiry(name string, data []byte, password string) (string, error) {
-	ft := DetectTypeFromNameAndBytes(name, data)
-	var cert *x509.Certificate
-	var err error
-
-	switch ft {
-	case FileTypePFX:
-		cert, _, err = ParsePFXCertificates(data, password)
-	default:
-		cert, err = ParseCertBytes(data)
-	}
-	if err != nil {
-		return "", fmt.Errorf("failed to parse certificate: %w", err)
-	}
-
-	now := time.Now()
-	remaining := cert.NotAfter.Sub(now)
-	days := int(remaining.Hours() / 24)
-
-	var status string
-	switch {
-	case now.After(cert.NotAfter):
-		status = "EXPIRED"
-	case days <= 30:
-		status = "EXPIRING SOON"
-	default:
-		status = "VALID"
-	}
-
-	return fmt.Sprintf("Status:  %s\nExpires: %s\nDays:    %d remaining\nSubject: %s",
-		status,
-		cert.NotAfter.UTC().Format("2006-01-02 15:04:05 UTC"),
-		days,
-		cert.Subject.String(),
-	), nil
 }
 
 // CertToDERBytes converts a PEM or combined PEM certificate to DER bytes.
@@ -289,32 +156,6 @@ func CertFromDERBytes(data []byte) ([]byte, error) {
 		return nil, fmt.Errorf("failed to encode PEM certificate")
 	}
 	return out, nil
-}
-
-// ToBase64Bytes encodes bytes as raw base64 without line breaks.
-func ToBase64Bytes(data []byte) []byte {
-	return []byte(base64.StdEncoding.EncodeToString(data))
-}
-
-// FromBase64Bytes decodes a raw base64 payload to bytes.
-func FromBase64Bytes(data []byte) ([]byte, error) {
-	content := compactWhitespace(string(data))
-	if content == "" {
-		return nil, fmt.Errorf("base64 input is empty")
-	}
-	if strings.Contains(content, "-----BEGIN") {
-		return nil, fmt.Errorf("input appears to be PEM, not raw base64")
-	}
-
-	decoded, err := base64.StdEncoding.DecodeString(content)
-	if err == nil {
-		return decoded, nil
-	}
-	decoded, err = base64.RawStdEncoding.DecodeString(content)
-	if err == nil {
-		return decoded, nil
-	}
-	return nil, fmt.Errorf("base64 decoding failed")
 }
 
 // ReadFirstNonEmptyLineBytes returns the first non-empty trimmed line in a byte

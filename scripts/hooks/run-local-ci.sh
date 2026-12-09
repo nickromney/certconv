@@ -35,6 +35,7 @@ Running:
   GOOS=windows GOARCH=amd64 go build ./cmd/certconv
   GOOS=darwin GOARCH=arm64 go build ./cmd/certconv
   golangci-lint run ./...
+  scripts/hooks/check-deadcode.sh
 
 All checks are required. Disabled, recursive, offline, or unavailable checks
 are inconclusive and cannot qualify this gate.
@@ -78,6 +79,7 @@ require_tool uv
 require_tool go
 require_tool govulncheck
 require_tool golangci-lint
+require_tool deadcode
 
 tmp_dir="$(mktemp -d)"
 cleanup() {
@@ -99,5 +101,6 @@ run_gate "GOOS=windows GOARCH=amd64 go build ./cmd/certconv" \
 run_gate "GOOS=darwin GOARCH=arm64 go build ./cmd/certconv" \
   env CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -o "${tmp_dir}/certconv-darwin-arm64" ./cmd/certconv
 run_gate "golangci-lint run ./..." golangci-lint run ./...
+run_gate "scripts/hooks/check-deadcode.sh" "${SCRIPT_DIR}/check-deadcode.sh"
 
 hook_ok "pre-push gate passed"

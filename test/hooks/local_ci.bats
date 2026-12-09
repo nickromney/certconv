@@ -4,7 +4,7 @@ setup() {
   REPO="$(cd "$BATS_TEST_DIRNAME/../.." && pwd)"
   MOCK_BIN="$BATS_TEST_TMPDIR/bin"
   mkdir -p "$MOCK_BIN"
-  for name in go uv golangci-lint; do
+  for name in go uv golangci-lint deadcode; do
     printf '#!/usr/bin/env bash\nexit 0\n' > "$MOCK_BIN/$name"
     chmod +x "$MOCK_BIN/$name"
   done

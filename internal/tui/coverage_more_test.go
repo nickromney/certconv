@@ -254,29 +254,6 @@ func TestLoadDerivedDERBase64_AndLoadContentParsed_AndLoadContentModulus(t *test
 	}
 }
 
-func TestSaveThemeCmd_WritesToTempConfigHome(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-
-	m := Model{
-		themeName:   "default",
-		configPath:  "~/.config/certconv/config.yml",
-		contentPane: newContentPane(64),
-	}
-
-	cmd := m.saveThemeCmd()
-	if cmd == nil {
-		t.Fatalf("expected cmd")
-	}
-	msg := cmd()
-	sm, ok := msg.(StatusMsg)
-	if !ok {
-		t.Fatalf("expected StatusMsg, got %T", msg)
-	}
-	if sm.IsErr {
-		t.Fatalf("expected save ok, got err: %q", sm.Text)
-	}
-}
-
 func TestLoadCertSummary_AndLoadContentDetails_PEM(t *testing.T) {
 	pair := testutil.MakeCertPair(t)
 

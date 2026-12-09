@@ -1,12 +1,10 @@
 package tui
 
 import (
-	"os"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/nickromney/certconv/internal/cert"
-	"github.com/nickromney/certconv/internal/config"
 )
 
 func (m Model) updateWindowSize(msg tea.WindowSizeMsg) (tea.Model, tea.Cmd) {
@@ -311,30 +309,6 @@ func (m *Model) cycleTheme(next bool) {
 
 	m.themeName = names[idx]
 	ApplyTheme(ThemeByName(m.themeName))
-}
-
-func (m Model) saveThemeCmd() tea.Cmd {
-	theme := strings.TrimSpace(m.themeName)
-	cfgPathDisp := strings.TrimSpace(m.configPath)
-	return func() tea.Msg {
-		if theme == "" {
-			theme = "default"
-		}
-
-		if _, err := config.SaveTheme(theme); err != nil {
-			return StatusMsg{Text: "Failed to save theme: " + err.Error(), IsErr: true}
-		}
-
-		note := ""
-		if strings.TrimSpace(os.Getenv("CERTCONV_THEME")) != "" {
-			note = " (CERTCONV_THEME overrides)"
-		}
-
-		if cfgPathDisp == "" {
-			cfgPathDisp = "config.yml"
-		}
-		return StatusMsg{Text: "Saved theme to " + cfgPathDisp + note, IsErr: false}
-	}
 }
 
 func (m Model) updateFocusedPane(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
