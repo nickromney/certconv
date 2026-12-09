@@ -1,6 +1,7 @@
 package cert
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -102,4 +103,10 @@ func TestCommitStagedOutputs_RollsBackOnlyOwnedLinks(t *testing.T) {
 	if info.Mode().Perm() != 0o600 {
 		t.Fatalf("key staging mode: %o", info.Mode().Perm())
 	}
+}
+
+// IsOutputExists reports whether err is (or wraps) an OutputExistsError.
+func IsOutputExists(err error) bool {
+	var oe *OutputExistsError
+	return errors.As(err, &oe)
 }

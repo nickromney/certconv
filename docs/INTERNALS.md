@@ -206,10 +206,7 @@ nested `keys:` section) without importing a YAML library. This keeps the
 dependency tree small for a tool that only needs a handful of flat settings.
 Boolean parsing accepts `true/false/yes/no/on/off/1/0`.
 
-`save.go` updates config files using line-level text manipulation (find the
-`theme:` line and replace it, or insert before `keys:`). It writes atomically
-via temp-file-then-rename in the config directory, preserving existing content
-and file permissions.
+certconv never writes the config file.
 
 ## tui: Elm architecture via Bubbletea
 
@@ -302,8 +299,8 @@ less).
 
 Themes are flat structs mapping semantic roles (accent, dim, text, border,
 success, error) to lipgloss colors. `ApplyTheme` sets package-level style
-variables. The user cycles themes with `t` (session-only) or `T` (persisted
-to config.yml). The high-contrast theme uses yellow pane text and wider color
+variables. The user cycles themes with `t` for the session; `T` reports that
+the TUI is read-only, so a lasting choice goes in config.yml by hand. The high-contrast theme uses yellow pane text and wider color
 separation for color-blind accessibility.
 
 ### Bag attribute stripping

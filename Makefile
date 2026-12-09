@@ -1,4 +1,4 @@
-.PHONY: all prereqs build dev build-all install clean test test-cover cover-html check vet lint vuln fmt certs generate-local download-letsencrypt shellcheck hooks man docker alfred-workflow help
+.PHONY: all prereqs build dev build-all install clean test test-cover cover-html check vet lint deadcode vuln fmt certs generate-local download-letsencrypt shellcheck hooks man docker alfred-workflow help
 
 .DEFAULT_GOAL := help
 
@@ -27,6 +27,7 @@ prereqs: ## Install the pinned project toolchain
 	mise exec -- go version
 	mise exec -- golangci-lint version
 	mise exec -- govulncheck -version
+	mise exec -- sh -c 'command -v deadcode'
 
 
 build: ## Build for the current platform
@@ -65,13 +66,16 @@ cover-html: test-cover ## Generate coverage.html from coverage.out
 	$(GOCMD) tool cover -html=coverage.out -o coverage.html
 	@echo "Wrote coverage.html"
 
-check: fmt vet lint test vuln ## Run all quality checks (fmt, vet, lint, test, vuln)
+check: fmt vet lint deadcode test vuln ## Run all quality checks (fmt, vet, lint, deadcode, test, vuln)
 
 vet: ## Run go vet
 	$(GOVET) ./...
 
 lint: ## Run the pinned golangci-lint
 	mise exec -- golangci-lint run ./...
+
+deadcode: ## Fail on production code that no command reaches (tests do not count as callers)
+	mise exec -- scripts/hooks/check-deadcode.sh
 
 vuln: ## Run the pinned govulncheck
 	mise exec -- govulncheck ./...
@@ -104,8 +108,8 @@ download-letsencrypt: ## Run scripts/download-letsencrypt.sh
 man: ## Generate man pages in docs/man/
 	$(GOCMD) run ./cmd/gendocs
 
-shellcheck: ## Lint shell scripts, including skills/*/scripts (legacy scripts are kept for reference)
-	shellcheck -x -P SCRIPTDIR scripts/*.sh legacy/*.sh skills/*/scripts/*.sh
+shellcheck: ## Lint shell scripts, including skills/*/scripts
+	shellcheck -x -P SCRIPTDIR scripts/*.sh scripts/*/*.sh skills/*/scripts/*.sh
 
 hooks: ## Install lefthook-managed local Git hooks
 	lefthook install

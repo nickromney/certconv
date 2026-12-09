@@ -58,9 +58,9 @@ func TestSummaryFromBytes(t *testing.T) {
 		t.Fatalf("read cert: %v", err)
 	}
 
-	s, err := SummaryFromBytes("test.pem", certData)
+	s, err := SummaryFromBytesWithPassword("test.pem", certData, "")
 	if err != nil {
-		t.Fatalf("SummaryFromBytes() error = %v", err)
+		t.Fatalf("SummaryFromBytesWithPassword() error = %v", err)
 	}
 
 	if s.FileType != FileTypeCert {
@@ -112,45 +112,6 @@ func TestSummaryFromBytesWithPassword_PFXWrongPassword(t *testing.T) {
 	}
 }
 
-func TestLintBytes(t *testing.T) {
-	pair := testutil.MakeCertPair(t)
-	certData, err := os.ReadFile(pair.CertPath)
-	if err != nil {
-		t.Fatalf("read cert: %v", err)
-	}
-
-	result, err := LintBytes("test.pem", certData)
-	if err != nil {
-		t.Fatalf("LintBytes() error = %v", err)
-	}
-	if result == nil {
-		t.Fatal("expected result")
-	}
-	if result.File != "test.pem" {
-		t.Fatalf("File = %q, want test.pem", result.File)
-	}
-}
-
-func TestLintBytesWithPassword_PFX(t *testing.T) {
-	pair := testutil.MakeCertPair(t)
-	pfxPath := testutil.MakePFX(t, pair, "secret")
-	pfxData, err := os.ReadFile(pfxPath)
-	if err != nil {
-		t.Fatalf("read pfx: %v", err)
-	}
-
-	result, err := LintBytesWithPassword("test.p12", pfxData, "secret")
-	if err != nil {
-		t.Fatalf("LintBytesWithPassword() error = %v", err)
-	}
-	if result == nil {
-		t.Fatal("expected result")
-	}
-	if result.File != "test.p12" {
-		t.Fatalf("File = %q, want test.p12", result.File)
-	}
-}
-
 func TestCertToAndFromDERBytes(t *testing.T) {
 	pair := testutil.MakeCertPair(t)
 	certData, err := os.ReadFile(pair.CertPath)
@@ -172,16 +133,5 @@ func TestCertToAndFromDERBytes(t *testing.T) {
 	}
 	if !strings.Contains(string(pemOut), "BEGIN CERTIFICATE") {
 		t.Fatalf("expected PEM certificate, got %q", string(pemOut))
-	}
-}
-
-func TestFromBase64Bytes(t *testing.T) {
-	encoded := []byte(base64.StdEncoding.EncodeToString([]byte("hello")))
-	out, err := FromBase64Bytes(encoded)
-	if err != nil {
-		t.Fatalf("FromBase64Bytes() error = %v", err)
-	}
-	if string(out) != "hello" {
-		t.Fatalf("decoded = %q, want hello", string(out))
 	}
 }

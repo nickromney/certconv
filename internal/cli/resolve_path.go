@@ -65,22 +65,6 @@ func resolveTUIArg(args []string) (string, error) {
 	return path, nil
 }
 
-func classifyTUIPath(path string) (startDir string, selectedFile string, err error) {
-	path = strings.TrimSpace(path)
-	if path == "" {
-		return "", "", nil
-	}
-
-	info, err := os.Stat(path)
-	if err != nil {
-		return "", "", fmt.Errorf("classify TUI path %q: %w", path, err)
-	}
-	if info.IsDir() {
-		return path, "", nil
-	}
-	return filepath.Dir(path), path, nil
-}
-
 func expandHomePath(path string) string {
 	path = strings.TrimSpace(path)
 	if path == "" {

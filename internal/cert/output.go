@@ -23,11 +23,6 @@ func (e *OutputExistsError) Error() string {
 	return fmt.Sprintf("output already exists: %s", e.Path)
 }
 
-func IsOutputExists(err error) bool {
-	var oe *OutputExistsError
-	return errors.As(err, &oe)
-}
-
 // NextAvailablePath returns dest if it doesn't exist; otherwise returns an
 // incremented sibling path like "file-1.ext", "file-2.ext", etc.
 func NextAvailablePath(dest string) string {

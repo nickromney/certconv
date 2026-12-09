@@ -365,7 +365,7 @@ make prereqs        # Install pinned project tools with mise
 make hooks          # Install lefthook-managed local Git hooks
 make build          # Build for current platform
 make test           # Run tests with race detector
-make check          # Run all quality checks (fmt, vet, lint, test, vuln)
+make check          # Run all quality checks (fmt, vet, lint, deadcode, test, vuln)
 make install        # Install to GOPATH/bin
 make man            # Generate man pages
 make docker         # Build Docker image
@@ -382,7 +382,3 @@ the same Go patch. Tool installation does not change global mise selections.
 Local validation is managed by lefthook. Install it with `make hooks` or
 `lefthook install`; skip a hook run with `LEFTHOOK=0 git ...` or
 `git ... --no-verify`.
-
-## Legacy
-
-The original shell prototypes are kept for reference in `legacy/`.

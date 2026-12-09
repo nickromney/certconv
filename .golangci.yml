@@ -3,6 +3,7 @@ version: "2"
 linters:
   default: none
   enable:
+    - depguard
     - errcheck
     - govet
     - ineffassign
@@ -10,6 +11,38 @@ linters:
     - staticcheck
     - unused
   settings:
+    # Layering: cert (engine) and config are leaves; cli and tui sit beside
+    # each other; only cmd/ wires them together.
+    depguard:
+      rules:
+        engine:
+          files:
+            - "**/internal/cert/*.go"
+            - "**/internal/config/*.go"
+          deny:
+            - pkg: github.com/nickromney/certconv/internal/cli
+              desc: the engine and config layers must not depend on the CLI
+            - pkg: github.com/nickromney/certconv/internal/tui
+              desc: the engine and config layers must not depend on the TUI
+            - pkg: github.com/charmbracelet
+              desc: the engine and config layers must stay free of terminal UI libraries
+            - pkg: github.com/spf13/cobra
+              desc: the engine and config layers must stay free of the CLI framework
+        engine-config:
+          files:
+            - "**/internal/cert/*.go"
+          deny:
+            - pkg: github.com/nickromney/certconv/internal/config
+              desc: the engine takes plain values, not the user config
+        frontends:
+          files:
+            - "**/internal/cli/*.go"
+            - "**/internal/tui/*.go"
+          deny:
+            - pkg: github.com/nickromney/certconv/internal/tui$
+              desc: only cmd/certconv may wire the TUI; pass it in as a function
+            - pkg: github.com/nickromney/certconv/internal/cli$
+              desc: the TUI must not depend on the CLI
     misspell:
       locale: UK
       ignore-rules:

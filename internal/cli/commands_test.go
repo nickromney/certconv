@@ -638,40 +638,6 @@ func TestTUISubcommand_FileArg_Interactive_RunsTUIWithResolvedFilePath(t *testin
 	}
 }
 
-func TestClassifyTUIPath_FileReturnsParentDirAndSelection(t *testing.T) {
-	dir := t.TempDir()
-	filePath := filepath.Join(dir, "cert.pem")
-	if err := os.WriteFile(filePath, []byte("dummy"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	startDir, selectedFile, err := classifyTUIPath(filePath)
-	if err != nil {
-		t.Fatalf("classifyTUIPath() error = %v", err)
-	}
-	if startDir != dir {
-		t.Fatalf("expected start dir %q, got %q", dir, startDir)
-	}
-	if selectedFile != filePath {
-		t.Fatalf("expected selected file %q, got %q", filePath, selectedFile)
-	}
-}
-
-func TestClassifyTUIPath_DirReturnsBrowseOnly(t *testing.T) {
-	dir := t.TempDir()
-
-	startDir, selectedFile, err := classifyTUIPath(dir)
-	if err != nil {
-		t.Fatalf("classifyTUIPath() error = %v", err)
-	}
-	if startDir != dir {
-		t.Fatalf("expected start dir %q, got %q", dir, startDir)
-	}
-	if selectedFile != "" {
-		t.Fatalf("expected no selected file, got %q", selectedFile)
-	}
-}
-
 func TestTUISubcommand_NonInteractive_Exit2(t *testing.T) {
 	oldIsTTY := isTerminalFn
 	t.Cleanup(func() { isTerminalFn = oldIsTTY })

@@ -99,7 +99,7 @@ func NewEngine(exec Executor) *Engine {
 
 // NewDefaultEngine creates an Engine with the real OS executor.
 func NewDefaultEngine() *Engine {
-	return &Engine{exec: &OSExecutor{}}
+	return NewEngine(&OSExecutor{})
 }
 
 func fdArg(extraIndex int) string {
