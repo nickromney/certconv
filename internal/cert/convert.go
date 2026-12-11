@@ -201,7 +201,7 @@ func (e *Engine) ToDER(ctx context.Context, inputPath, outputPath string, isKey 
 		// so certificates it rejects fall back to "openssl x509" below; a
 		// missing openssl only matters for those exotic certificates.
 		if pgErr := convertCertFilePureGo(inputPath, tmp, CertToDERBytes); pgErr != nil {
-			_, stderr, err := e.exec.Run(ctx, "x509", "-in", inputPath, "-inform", "PEM", "-out", tmp, "-outform", "DER")
+			_, stderr, err := e.exec.Run(ctx, append(certPEMToDERArgs(inputPath), "-out", tmp)...)
 			if err != nil {
 				return fmt.Errorf("convert cert to DER: %w", preferStderr(err, stderr))
 			}

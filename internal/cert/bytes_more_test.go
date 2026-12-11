@@ -110,7 +110,7 @@ func TestCertDER_ReportsWhatOpenSSLSaid(t *testing.T) {
 	if got, err := NewEngine(exec).CertDER(context.Background(), path); err != nil || string(got) != "DER" {
 		t.Errorf("got %q, %v", got, err)
 	}
-	if !strings.Contains(strings.Join(exec.calls[0], " "), "-in "+path+" -outform DER") {
+	if strings.Join(exec.calls[0], " ") != "x509 -in "+path+" -inform PEM -outform DER -clrtrust -clrreject" {
 		t.Errorf("ran %v", exec.calls[0])
 	}
 }

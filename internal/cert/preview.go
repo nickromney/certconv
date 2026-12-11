@@ -20,7 +20,7 @@ func (e *Engine) CertDER(ctx context.Context, pemCertPath string) ([]byte, error
 			return der, nil
 		}
 	}
-	stdout, stderr, err := e.exec.Run(ctx, "x509", "-in", pemCertPath, "-outform", "DER")
+	stdout, stderr, err := e.exec.Run(ctx, certPEMToDERArgs(pemCertPath)...)
 	if err != nil {
 		msg := string(stderr)
 		if msg != "" {

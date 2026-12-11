@@ -31,3 +31,13 @@ func CertBlockDER(block *pem.Block) ([]byte, bool) {
 	}
 	return nil, false
 }
+
+// certPEMToDERArgs is the openssl command that turns a PEM certificate into
+// DER, for certificates crypto/x509 rejects. -clrtrust and -clrreject make
+// openssl write the certificate alone when the input is a TRUSTED
+// CERTIFICATE; without them OpenSSL writes its trust settings after it, and
+// the result differs from the in-process route. They do nothing to a plain
+// certificate. The caller appends "-out" when it wants a file.
+func certPEMToDERArgs(inputPath string) []string {
+	return []string{"x509", "-in", inputPath, "-inform", "PEM", "-outform", "DER", "-clrtrust", "-clrreject"}
+}

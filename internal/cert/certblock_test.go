@@ -145,3 +145,40 @@ func TestTrustedCertificateAgreesWithOpenSSL(t *testing.T) {
 		t.Fatalf("openssl fingerprint %q does not contain %q", out, want)
 	}
 }
+
+// The in-process readers drop a trusted certificate's trust settings. The
+// openssl fallback (for certificates crypto/x509 rejects) must write the
+// same bytes, or the two routes to DER disagree for that label.
+func TestOpenSSLDERFallbackDropsTrustSettings(t *testing.T) {
+	openssl, err := exec.LookPath("openssl")
+	if err != nil {
+		t.Skip("openssl not found")
+	}
+	c := makeCert(t, nil)
+	dir := t.TempDir()
+	plain := filepath.Join(dir, "plain.pem")
+	trusted := filepath.Join(dir, "trusted.pem")
+	if err := os.WriteFile(plain, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: c.Raw}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if out, err := exec.CommandContext(ctx, openssl, "x509", "-in", plain, "-trustout",
+		"-addtrust", "serverAuth", "-addreject", "emailProtection", "-setalias", "t", "-out", trusted).CombinedOutput(); err != nil {
+		t.Skipf("openssl cannot write a trusted certificate here: %v: %s", err, out)
+	}
+
+	for name, in := range map[string]string{"trusted": trusted, "plain": plain} {
+		out := filepath.Join(dir, name+".der")
+		args := append(certPEMToDERArgs(in), "-out", out)
+		if msg, err := exec.CommandContext(ctx, openssl, args...).CombinedOutput(); err != nil {
+			t.Fatalf("%s: openssl %v: %v: %s", name, args, err, msg)
+		}
+		got, err := os.ReadFile(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(got, c.Raw) {
+			t.Errorf("%s: openssl wrote %d bytes, want the %d-byte certificate alone", name, len(got), len(c.Raw))
+		}
+	}
+}
