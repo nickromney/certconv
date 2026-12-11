@@ -25,7 +25,10 @@ func fakeOpenSSL(t *testing.T) (record string) {
 printf '%s\n' "$@" > "$FAKE_RECORD/argv"
 ls -A "$TMPDIR" > "$FAKE_RECORD/tmpdir"
 for fd in 3 4 5; do
-  if [ -e "/dev/fd/$fd" ]; then cat "/dev/fd/$fd" > "$FAKE_RECORD/fd$fd"; fi
+  if [ -e "/dev/fd/$fd" ]; then
+    : > "$FAKE_RECORD/open$fd"
+    if [ -n "$FAKE_READ_FDS" ]; then cat "/dev/fd/$fd" > "$FAKE_RECORD/fd$fd"; fi
+  fi
 done
 printf 'to stdout'
 printf 'to stderr' >&2
@@ -37,6 +40,7 @@ exit "${FAKE_EXIT:-0}"
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("TMPDIR", tmp)
 	t.Setenv("FAKE_RECORD", record)
+	t.Setenv("FAKE_READ_FDS", "")
 	return record
 }
 
@@ -57,6 +61,10 @@ func recorded(t *testing.T, record, name string) (string, bool) {
 // the real OSExecutor and looks at what the child process was given.
 func TestOSExecutor_HandsSecretsToTheChildOnDescriptorsOnly(t *testing.T) {
 	record := fakeOpenSSL(t)
+	// Only here does the fake read its descriptors: they are ours and end.
+	// One inherited from whoever started the tests (a git hook hands its
+	// children an open pipe) never ends, and reading it would hang.
+	t.Setenv("FAKE_READ_FDS", "1")
 	ctx := context.Background()
 	args := []string{"pkcs12", "-passin", "fd:3", "-passout", "fd:4", "-in", "bundle.pfx"}
 
@@ -84,14 +92,24 @@ func TestOSExecutor_HandsSecretsToTheChildOnDescriptorsOnly(t *testing.T) {
 
 	t.Run("without secrets no extra descriptor is open", func(t *testing.T) {
 		record := fakeOpenSSL(t)
+		// What any child of this process has open on descriptor 3, which is
+		// not always nothing: see above.
+		if err := exec.Command("openssl", "version").Run(); err != nil {
+			t.Fatal(err)
+		}
+		_, inherited := recorded(t, record, "open3")
+		if err := os.RemoveAll(filepath.Join(record, "open3")); err != nil {
+			t.Fatal(err)
+		}
+
 		if _, _, err := (&OSExecutor{}).Run(ctx, "version"); err != nil {
 			t.Fatal(err)
 		}
 		if argv, _ := recorded(t, record, "argv"); argv != "version\n" {
 			t.Errorf("argv: %q", argv)
 		}
-		if got, ok := recorded(t, record, "fd3"); ok {
-			t.Errorf("descriptor 3 was open and held %q", got)
+		if _, open := recorded(t, record, "open3"); open != inherited {
+			t.Errorf("descriptor 3 open in openssl: %v; in a plain child of this process: %v", open, inherited)
 		}
 	})
 
