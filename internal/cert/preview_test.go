@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"slices"
 	"testing"
 )
 
@@ -22,18 +23,18 @@ func (p previewFakeExec) RunWithExtraFiles(ctx context.Context, _ []ExtraFile, a
 	switch args[0] {
 	case "x509":
 		// MatchKeyToCert: x509 -pubkey -noout
-		if hasArg(args, "-pubkey") && hasArg(args, "-noout") {
+		if slices.Contains(args, "-pubkey") && slices.Contains(args, "-noout") {
 			return []byte("-----BEGIN PUBLIC KEY-----\nAAA\n-----END PUBLIC KEY-----\n"), nil, nil
 		}
 		// CertDER: x509 -outform DER
-		if hasArg(args, "-outform") && hasArg(args, "DER") {
+		if slices.Contains(args, "-outform") && slices.Contains(args, "DER") {
 			return []byte{0x30, 0x82, 0x01, 0x0a}, nil, nil
 		}
 		return nil, nil, nil
 
 	case "pkey":
 		// MatchKeyToCert: pkey -pubout
-		if hasArg(args, "-pubout") {
+		if slices.Contains(args, "-pubout") {
 			return []byte("-----BEGIN PUBLIC KEY-----\nAAA\n-----END PUBLIC KEY-----\n"), nil, nil
 		}
 		return nil, nil, nil

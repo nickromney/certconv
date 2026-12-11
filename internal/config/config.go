@@ -95,7 +95,7 @@ func Load() (Config, error) {
 	if patch.CertsDir != "" {
 		cfg.CertsDir = patch.CertsDir
 	}
-	if len(patch.LocalCADirs) > 0 {
+	if patch.LocalCADirs != nil {
 		cfg.LocalCADirs = patch.LocalCADirs
 	}
 	if patch.OneLineWrapWidth != 0 {
@@ -286,24 +286,16 @@ func parseYAMLSubset(data []byte) (partialConfig, error) {
 }
 
 func splitKV(s string) (key, val string, ok bool) {
-	i := strings.IndexByte(s, ':')
-	if i < 0 {
+	key, val, found := strings.Cut(s, ":")
+	key = strings.TrimSpace(key)
+	if !found || key == "" {
 		return "", "", false
 	}
-	key = strings.TrimSpace(s[:i])
-	val = strings.TrimSpace(s[i+1:])
-	if key == "" {
-		return "", "", false
-	}
-	return key, val, true
+	return key, strings.TrimSpace(val), true
 }
 
 func countLeadingSpaces(s string) int {
-	n := 0
-	for n < len(s) && s[n] == ' ' {
-		n++
-	}
-	return n
+	return len(s) - len(strings.TrimLeft(s, " "))
 }
 
 func unquote(s string) string {

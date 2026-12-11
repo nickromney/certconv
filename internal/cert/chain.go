@@ -42,7 +42,7 @@ func OrderChainFromPEM(data []byte) (*ChainResult, []byte, error) {
 		return nil, nil, fmt.Errorf("no certificates found in PEM data")
 	}
 
-	ordered, warnings := orderCerts(certs, blocks)
+	ordered, warnings := orderCerts(certs)
 
 	result := &ChainResult{
 		Warnings: warnings,
@@ -64,7 +64,7 @@ func OrderChainFromPEM(data []byte) (*ChainResult, []byte, error) {
 	return result, pemBuf.Bytes(), nil
 }
 
-// parsePEMCerts decodes all CERTIFICATE blocks from PEM data.
+// parsePEMCerts decodes every certificate block (see CertBlockDER) from PEM data.
 func parsePEMCerts(data []byte) ([]*x509.Certificate, []*pem.Block, error) {
 	var certs []*x509.Certificate
 	var blocks []*pem.Block
@@ -75,12 +75,18 @@ func parsePEMCerts(data []byte) ([]*x509.Certificate, []*pem.Block, error) {
 			break
 		}
 		rest = r
-		if block.Type != "CERTIFICATE" {
+		der, ok := CertBlockDER(block)
+		if !ok {
 			continue
 		}
-		c, err := x509.ParseCertificate(block.Bytes)
+		c, err := x509.ParseCertificate(der)
 		if err != nil {
 			return nil, nil, fmt.Errorf("parse certificate: %w", err)
+		}
+		if block.Type != "CERTIFICATE" {
+			// Written back out as a plain certificate, which every reader
+			// of the ordered chain accepts.
+			block = &pem.Block{Type: "CERTIFICATE", Bytes: der}
 		}
 		certs = append(certs, c)
 		blocks = append(blocks, block)
@@ -89,20 +95,10 @@ func parsePEMCerts(data []byte) ([]*x509.Certificate, []*pem.Block, error) {
 }
 
 // orderCerts returns indices into certs in leaf→intermediate→root order.
-func orderCerts(certs []*x509.Certificate, blocks []*pem.Block) ([]int, []string) {
-	_ = blocks // kept for signature consistency
-	n := len(certs)
-	if n <= 1 {
-		indices := make([]int, n)
-		for i := range indices {
-			indices[i] = i
-		}
-		return indices, nil
-	}
-
-	var warnings []string
-
-	// Build a map from SubjectKeyId to index for chain walking.
+// certs must not be empty.
+func orderCerts(certs []*x509.Certificate) ([]int, []string) {
+	// Index by SubjectKeyId for chain walking. Certificates without one are
+	// left out, so an absent AuthorityKeyId never matches.
 	skiMap := make(map[string]int)
 	for i, c := range certs {
 		if len(c.SubjectKeyId) > 0 {
@@ -110,94 +106,86 @@ func orderCerts(certs []*x509.Certificate, blocks []*pem.Block) ([]int, []string
 		}
 	}
 
-	// Build a map from Subject DN to index as fallback.
+	// Index by Subject DN as the fallback.
 	subjectMap := make(map[string]int)
 	for i, c := range certs {
 		subjectMap[c.Subject.String()] = i
 	}
 
-	// Find the leaf: a cert that is not used as the issuer of any other cert.
+	// issuerOf finds the certificate that issued c: AKI → SKI first, then
+	// Issuer DN → Subject DN.
+	issuerOf := func(c *x509.Certificate) (int, bool) {
+		if idx, ok := skiMap[string(c.AuthorityKeyId)]; ok {
+			return idx, true
+		}
+		idx, ok := subjectMap[c.Issuer.String()]
+		return idx, ok
+	}
+
 	isIssuer := make(map[int]bool)
 	for _, c := range certs {
-		// Try AKI → SKI match first.
-		if len(c.AuthorityKeyId) > 0 {
-			if idx, ok := skiMap[string(c.AuthorityKeyId)]; ok {
-				isIssuer[idx] = true
-				continue
-			}
-		}
-		// Fallback: Issuer DN → Subject DN.
-		if idx, ok := subjectMap[c.Issuer.String()]; ok {
+		if idx, ok := issuerOf(c); ok {
 			isIssuer[idx] = true
 		}
 	}
 
-	leaf := -1
-	for i, c := range certs {
-		// Self-signed certs are their own issuer; prefer non-self-signed as leaf.
-		selfSigned := c.Subject.String() == c.Issuer.String()
-		if !isIssuer[i] || (selfSigned && n == 1) {
-			// This cert is not the issuer of another cert — candidate leaf.
-			if !selfSigned {
-				leaf = i
-				break
-			}
-		}
-	}
-	// If no non-self-signed leaf found, pick the first non-CA cert.
-	if leaf == -1 {
-		for i, c := range certs {
-			if !c.IsCA {
-				leaf = i
-				break
-			}
-		}
-	}
-	// Last resort: pick the first cert.
-	if leaf == -1 {
-		leaf = 0
-	}
+	leaf := leafIndex(certs, isIssuer)
 
 	// Walk the chain from leaf to root.
 	ordered := []int{leaf}
 	visited := map[int]bool{leaf: true}
-	current := certs[leaf]
-
-	for len(ordered) < n {
-		next := -1
-		// Try AKI → SKI.
-		if len(current.AuthorityKeyId) > 0 {
-			if idx, ok := skiMap[string(current.AuthorityKeyId)]; ok && !visited[idx] {
-				next = idx
-			}
-		}
-		// Fallback: Issuer DN → Subject DN.
-		if next == -1 {
-			if idx, ok := subjectMap[current.Issuer.String()]; ok && !visited[idx] {
-				next = idx
-			}
-		}
-		if next == -1 {
+	for current := leaf; ; {
+		next, ok := issuerOf(certs[current])
+		if !ok || visited[next] {
 			break
 		}
 		ordered = append(ordered, next)
 		visited[next] = true
-		current = certs[next]
+		current = next
 	}
 
 	// Append any orphan certs not reachable from the leaf.
-	if len(ordered) < n {
-		var orphans []int
-		for i := range certs {
-			if !visited[i] {
-				orphans = append(orphans, i)
-			}
+	var orphans []int
+	for i := range certs {
+		if !visited[i] {
+			orphans = append(orphans, i)
 		}
-		if len(orphans) > 0 {
-			warnings = append(warnings, fmt.Sprintf("%d certificate(s) not reachable from leaf (broken chain)", len(orphans)))
-			ordered = append(ordered, orphans...)
-		}
+	}
+	var warnings []string
+	if len(orphans) > 0 {
+		warnings = append(warnings, fmt.Sprintf("%d certificate(s) not reachable from leaf (broken chain)", len(orphans)))
+		ordered = append(ordered, orphans...)
 	}
 
 	return ordered, warnings
+}
+
+// leafIndex picks the certificate the chain starts from.
+func leafIndex(certs []*x509.Certificate, isIssuer map[int]bool) int {
+	// A leaf issued nothing in the bundle and is not self-signed. A bundle can
+	// also hold a CA that issued nothing here (an unused intermediate), so an
+	// end-entity certificate wins over one of those.
+	firstUnused, firstNonCA := -1, -1
+	for i, c := range certs {
+		if firstNonCA == -1 && !c.IsCA {
+			firstNonCA = i
+		}
+		if isIssuer[i] || c.Subject.String() == c.Issuer.String() {
+			continue
+		}
+		if !c.IsCA {
+			return i
+		}
+		if firstUnused == -1 {
+			firstUnused = i
+		}
+	}
+	if firstUnused != -1 {
+		return firstUnused
+	}
+	if firstNonCA != -1 {
+		// Only self-signed certificates and issuers: prefer one that is not a CA.
+		return firstNonCA
+	}
+	return 0
 }

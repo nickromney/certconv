@@ -35,7 +35,7 @@ func (o *OSExecutor) RunWithExtraFiles(ctx context.Context, files []ExtraFile, a
 	//
 	// This isn't as good as FDs (it hits disk), but it keeps the CLI usable when
 	// running on Windows and prevents leaking secrets via argv `pass:...`.
-	if runtime.GOOS == "windows" && len(files) > 0 {
+	if runtime.GOOS == "windows" {
 		rewritten, cleanup, err := rewriteArgsWithTempSecretFiles(args, files)
 		if err != nil {
 			return nil, nil, err
@@ -62,25 +62,18 @@ func (o *OSExecutor) RunWithExtraFiles(ctx context.Context, files []ExtraFile, a
 		}
 	}()
 
-	if len(files) > 0 {
-		cmd.ExtraFiles = make([]*os.File, 0, len(files))
-		for _, ef := range files {
-			r, w, err := os.Pipe()
-			if err != nil {
-				return nil, nil, err
-			}
-			toClose = append(toClose, r)
-
-			// Write then close the write end so openssl sees EOF.
-			data := ef.Data
-			if len(data) == 0 || data[len(data)-1] != '\n' {
-				data = append(append([]byte{}, data...), '\n')
-			}
-			_, _ = w.Write(data)
-			_ = w.Close()
-
-			cmd.ExtraFiles = append(cmd.ExtraFiles, r)
+	for _, ef := range files {
+		r, w, err := os.Pipe()
+		if err != nil {
+			return nil, nil, err
 		}
+		toClose = append(toClose, r)
+
+		// Write then close the write end so openssl sees EOF.
+		_, _ = w.Write(withTrailingNewline(ef.Data))
+		_ = w.Close()
+
+		cmd.ExtraFiles = append(cmd.ExtraFiles, r)
 	}
 
 	err := cmd.Run()
@@ -100,6 +93,16 @@ func NewEngine(exec Executor) *Engine {
 // NewDefaultEngine creates an Engine with the real OS executor.
 func NewDefaultEngine() *Engine {
 	return NewEngine(&OSExecutor{})
+}
+
+// withTrailingNewline returns data with a final newline added if it lacks one:
+// openssl reads a passphrase as a line, and PEM blocks are joined line by line.
+// The caller's bytes are never modified.
+func withTrailingNewline(data []byte) []byte {
+	if bytes.HasSuffix(data, []byte("\n")) {
+		return data
+	}
+	return append(bytes.Clone(data), '\n')
 }
 
 func fdArg(extraIndex int) string {
@@ -127,11 +130,7 @@ func rewriteArgsWithTempSecretFiles(args []string, files []ExtraFile) (rewritten
 		}
 		path := f.Name()
 
-		data := ef.Data
-		if len(data) == 0 || data[len(data)-1] != '\n' {
-			data = append(append([]byte{}, data...), '\n')
-		}
-		if _, err := f.Write(data); err != nil {
+		if _, err := f.Write(withTrailingNewline(ef.Data)); err != nil {
 			_ = f.Close()
 			_ = os.Remove(path)
 			cleanup()

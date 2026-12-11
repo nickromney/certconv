@@ -1,0 +1,12 @@
+# Mutants that survive because they cannot change observable behaviour.
+# scripts/mutation-test.sh --execute fails on any survivor not listed here, and on
+# any line here that no longer matches a survivor.
+#
+# Tab-separated: file, mutator, occurrence:ordinal, source line, reason.
+#   source line  the mutated line, without its indentation
+#   occurrence   which line reading exactly that is meant, counting from the top of the file
+#   ordinal      which mutant of that mutator on the line, counting from the left
+# A surviving mutant is printed in this form, ready to copy, once it has a reason.
+internal/cert/output.go	CONDITIONALS_BOUNDARY	1:1	for i := 1; i < 10_000; i++ {	With <= the extra pass tries file-10000, which is also what the fallback after the loop returns, so both forms return the same path for any directory.
+internal/cert/bytes.go	INVERT_LOOPCTRL	2:1	continue	Inside a switch in a for loop with nothing after the switch: break leaves the switch and the loop goes on to the next block, exactly as continue does.
+internal/cert/bytes.go	INVERT_LOOPCTRL	3:1	continue	Inside a switch in a for loop with nothing after the switch: break leaves the switch and the loop goes on to the next block, exactly as continue does.

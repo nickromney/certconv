@@ -5,16 +5,14 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 )
 
 // VerifyChain verifies a certificate against a CA bundle.
 func (e *Engine) VerifyChain(ctx context.Context, certPath, caPath string) (*VerifyResult, error) {
 	stdout, stderr, err := e.exec.Run(ctx, "verify", "-CAfile", caPath, certPath)
-	output := string(stdout)
-	if len(stderr) > 0 {
-		output += string(stderr)
-	}
+	output := string(stdout) + string(stderr)
 
 	result := &VerifyResult{
 		Output: strings.TrimSpace(output),
@@ -54,29 +52,90 @@ func (e *Engine) MatchKeyToCert(ctx context.Context, certPath, keyPath string, k
 	return e.matchKeyToPublicKey(ctx, certPub, keyPath, keyPassword)
 }
 
-// KeyMatcher checks several private keys against one certificate, reading the
-// certificate's public key only once. It is not safe for concurrent use.
-type KeyMatcher struct {
-	engine   *Engine
-	certPath string
-	certPub  []byte
-}
+// maxKeyCandidates caps how many keys FindMatchingKey asks openssl about, so
+// a directory full of keys cannot stall the caller.
+const maxKeyCandidates = 10
 
-// NewKeyMatcher returns a KeyMatcher for the certificate at certPath.
-func (e *Engine) NewKeyMatcher(certPath string) *KeyMatcher {
-	return &KeyMatcher{engine: e, certPath: certPath}
-}
-
-// Match is MatchKeyToCert for the matcher's certificate.
-func (k *KeyMatcher) Match(ctx context.Context, keyPath, keyPassword string) (*MatchResult, error) {
-	if k.certPub == nil {
-		certPub, err := k.engine.certPublicKey(ctx, k.certPath)
-		if err != nil {
-			return nil, err
-		}
-		k.certPub = certPub
+// FindMatchingKey looks beside the certificate at certPath for the private key
+// that belongs to it and returns that key's path, or "" if there is none.
+//
+// The certificate's own name with a .key or .pem extension is tried first,
+// then every other .key and .pem file in the directory in name order. Keys are
+// read with an empty password, so an encrypted key never matches, and at most
+// maxKeyCandidates PEM private keys are tried. The only errors are a cancelled
+// ctx and an unreadable directory.
+func (e *Engine) FindMatchingKey(ctx context.Context, certPath string) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
 	}
-	return k.engine.matchKeyToPublicKey(ctx, k.certPub, keyPath, keyPassword)
+	entries, err := os.ReadDir(filepath.Dir(certPath))
+	if err != nil {
+		return "", err
+	}
+
+	var certPub []byte
+	seen := map[string]bool{}
+	attempts := 0
+	for _, keyPath := range keyCandidates(certPath, entries) {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		if seen[keyPath] {
+			continue
+		}
+		seen[keyPath] = true
+
+		if ft, _ := DetectType(keyPath); ft != FileTypeKey && ft != FileTypeCombined {
+			continue
+		}
+		if err := ValidatePEMKey(keyPath); err != nil {
+			continue
+		}
+
+		if attempts == maxKeyCandidates {
+			return "", nil
+		}
+		attempts++
+
+		// The certificate's public key is read once, however many keys are
+		// tried. If it cannot be read, no key can match.
+		if certPub == nil {
+			if certPub, err = e.certPublicKey(ctx, certPath); err != nil {
+				return "", nil
+			}
+		}
+		if r, err := e.matchKeyToPublicKey(ctx, certPub, keyPath, ""); err == nil && r.Match {
+			return keyPath, nil
+		}
+	}
+	return "", nil
+}
+
+// keyCandidates lists paths that may hold certPath's key, likeliest first.
+// It may contain duplicates and files that do not exist.
+func keyCandidates(certPath string, entries []os.DirEntry) []string {
+	dir := filepath.Dir(certPath)
+	base := strings.TrimSuffix(filepath.Base(certPath), filepath.Ext(certPath))
+	var candidates []string
+
+	// Preferred sibling names.
+	for _, name := range []string{base + ".key", base + ".pem"} {
+		if p := filepath.Join(dir, name); p != certPath {
+			candidates = append(candidates, p)
+		}
+	}
+
+	// Then every likely key file in the directory.
+	for _, e := range entries {
+		name := e.Name()
+		if e.IsDir() || strings.HasPrefix(name, ".") {
+			continue
+		}
+		if ext := strings.ToLower(filepath.Ext(name)); ext == ".key" || ext == ".pem" {
+			candidates = append(candidates, filepath.Join(dir, name))
+		}
+	}
+	return candidates
 }
 
 func (e *Engine) certPublicKey(ctx context.Context, certPath string) ([]byte, error) {

@@ -92,21 +92,13 @@ func (e expiryFakeExec) RunWithExtraFiles(_ context.Context, _ []cert.ExtraFile,
 	if args[0] != "x509" {
 		return nil, nil, nil
 	}
-	// expiry reads -enddate and then does -checkend N -noout.
-	for _, a := range args {
-		if a == "-enddate" {
-			return []byte("notAfter=Jan  1 00:00:00 2030 GMT\n"), nil, nil
-		}
+	// expiry asks for -enddate and -checkend N in one run: the date is
+	// printed either way and the exit status says whether it is in the window.
+	out := []byte("notAfter=Jan  1 00:00:00 2030 GMT\n")
+	if e.valid {
+		return out, nil, nil
 	}
-	for _, a := range args {
-		if a == "-checkend" {
-			if e.valid {
-				return nil, nil, nil
-			}
-			return nil, []byte("certificate has expired\n"), context.Canceled
-		}
-	}
-	return nil, nil, nil
+	return out, []byte("certificate has expired\n"), context.Canceled
 }
 
 type captureExtraExec struct {

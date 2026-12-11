@@ -49,12 +49,13 @@ func (e *Engine) RSAModulus(ctx context.Context, path string) (string, error) {
 		}
 
 		msg := strings.ToLower(strings.TrimSpace(string(stderr)))
-		switch {
-		case strings.Contains(msg, "non-rsa") ||
+		if strings.Contains(msg, "non-rsa") ||
 			strings.Contains(msg, "not rsa") ||
+			strings.Contains(msg, "not an rsa key") ||
+			strings.Contains(msg, "expecting an rsa key") ||
 			strings.Contains(msg, "can't use -modulus") ||
 			strings.Contains(msg, "unknown option -modulus") ||
-			strings.Contains(msg, "expecting:") && strings.Contains(msg, "rsa"):
+			strings.Contains(msg, "expecting:") && strings.Contains(msg, "rsa") {
 			return "", ErrNotRSA
 		}
 		if strings.TrimSpace(string(stderr)) != "" {
@@ -63,12 +64,26 @@ func (e *Engine) RSAModulus(ctx context.Context, path string) (string, error) {
 		return "", err
 	}
 
-	mod, ok := parseModulus(stdout)
-	if !ok || strings.TrimSpace(mod) == "" {
-		// If it succeeded but gave no modulus, treat it as non-RSA.
+	// For a non-RSA certificate openssl exits 0 and prints a sentence in place
+	// of the modulus ("No modulus for this public key type", or "Wrong
+	// Algorithm type" from LibreSSL). Only hex is a modulus.
+	mod, _ := parseModulus(stdout)
+	if !isHex(mod) {
 		return "", ErrNotRSA
 	}
 	return mod, nil
+}
+
+func isHex(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if !strings.ContainsRune("0123456789abcdefABCDEF", r) {
+			return false
+		}
+	}
+	return true
 }
 
 func parseModulus(stdout []byte) (string, bool) {

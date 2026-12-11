@@ -123,3 +123,16 @@ Run just CLI tests:
 ```bash
 go test ./internal/cli -count=1
 ```
+
+Mutation testing of the engine and config packages (not part of the pre-push gate):
+
+```bash
+make mutation           # dry run: list the mutants and whether a test reaches each
+make mutation-execute   # run them; fails on a survivor that is not a recorded equivalent
+make mutation-execute MUTATION_ARGS="--package internal/config"
+make mutation-execute MUTATION_ARGS="--package internal/cert --file verify.go"   # only what you changed
+```
+
+A run uses one worker, kills any mutant test process above `--memory-limit-mb`, and keeps its build cache and temp files in a private directory that it deletes on exit (`--work-dir` chooses where).
+
+A mutant that cannot change observable behaviour is recorded, with the reason, in `scripts/mutation-equivalents.tsv`.

@@ -77,7 +77,7 @@ func (e *Engine) Summary(ctx context.Context, path string, password string) (*Ce
 		// Best-effort: OpenSSH "ssh-..." public keys are common.
 		line, err := ReadFirstNonEmptyLine(path)
 		if err == nil {
-			if pk, pkErr := ParseOpenSSHPublicKeyLine(line); pkErr == nil && pk != nil {
+			if pk, pkErr := ParseOpenSSHPublicKeyLine(line); pkErr == nil {
 				s.PublicKeyAlgorithm = pk.Algorithm
 				s.PublicKeyComment = pk.Comment
 			} else if hasPublicKeyMarker(path) {
@@ -228,7 +228,7 @@ func (e *Engine) Details(ctx context.Context, path string, password string) (*Ce
 		// Prefer OpenSSH formatting (common: ssh-ed25519 ...).
 		line, lerr := ReadFirstNonEmptyLine(path)
 		if lerr == nil {
-			if pk, pkErr := ParseOpenSSHPublicKeyLine(line); pkErr == nil && pk != nil {
+			if pk, pkErr := ParseOpenSSHPublicKeyLine(line); pkErr == nil {
 				fp, sz, fpErr := openSSHSHA256FingerprintFromBase64(pk.Base64)
 				if fpErr != nil {
 					fp = "SHA256:<unavailable>"
@@ -270,6 +270,16 @@ func (e *Engine) Details(ctx context.Context, path string, password string) (*Ce
 	return d, nil
 }
 
+// notAfterLine finds openssl's "notAfter=Mon DD HH:MM:SS YYYY GMT" line.
+func notAfterLine(stdout []byte) (date string, ok bool) {
+	for _, line := range strings.Split(string(stdout), "\n") {
+		if date, ok := strings.CutPrefix(strings.TrimSpace(line), "notAfter="); ok {
+			return strings.TrimSpace(date), true
+		}
+	}
+	return "", false
+}
+
 // Expiry checks whether a certificate expires within the given number of days.
 func (e *Engine) Expiry(ctx context.Context, path string, days int) (*ExpiryResult, error) {
 	ft, err := DetectType(path)
@@ -279,51 +289,28 @@ func (e *Engine) Expiry(ctx context.Context, path string, days int) (*ExpiryResu
 
 	result := &ExpiryResult{}
 
-	// Get the expiry date
-	var args []string
-	switch ft {
-	case FileTypeDER:
-		args = []string{"x509", "-in", path, "-inform", "DER", "-noout", "-enddate"}
-	default:
-		args = []string{"x509", "-in", path, "-noout", "-enddate"}
+	// One openssl run answers both questions: -enddate prints the date and
+	// -checkend sets the exit status. It exits non-zero both when the
+	// certificate expires inside the window and when it cannot be read; only
+	// the second prints no date.
+	args := []string{"x509", "-in", path}
+	if ft == FileTypeDER {
+		args = append(args, "-inform", "DER")
 	}
+	args = append(args, "-noout", "-enddate", "-checkend", strconv.Itoa(days*86400))
 
 	stdout, _, err := e.exec.Run(ctx, args...)
-	if err != nil {
+	date, printed := notAfterLine(stdout)
+	if err != nil && !printed {
 		return nil, fmt.Errorf("read certificate expiry: %w", err)
 	}
+	result.ExpiryDate = date
+	result.Valid = err == nil
 
-	// Parse "notAfter=Mon DD HH:MM:SS YYYY GMT"
-	line := strings.TrimSpace(string(stdout))
-	parts := strings.SplitN(line, "=", 2)
-	if len(parts) == 2 {
-		result.ExpiryDate = strings.TrimSpace(parts[1])
+	// An unparseable date leaves ExpiresAt zero and DaysLeft 0.
+	if t := parseOpenSSLDate(result.ExpiryDate); !t.IsZero() {
+		result.ExpiresAt = t.UTC()
+		result.DaysLeft = daysBetween(time.Now(), t)
 	}
-
-	// Parse the date
-	if result.ExpiryDate != "" {
-		t, err := time.Parse("Jan  2 15:04:05 2006 GMT", result.ExpiryDate)
-		if err != nil {
-			// Try alternate format with single-digit day
-			t, err = time.Parse("Jan 2 15:04:05 2006 GMT", result.ExpiryDate)
-		}
-		if err == nil {
-			result.ExpiresAt = t
-			result.DaysLeft = int(time.Until(t).Hours() / 24)
-		}
-	}
-
-	// Check if valid for N days
-	checkSeconds := strconv.Itoa(days * 86400)
-	switch ft {
-	case FileTypeDER:
-		args = []string{"x509", "-in", path, "-inform", "DER", "-checkend", checkSeconds, "-noout"}
-	default:
-		args = []string{"x509", "-in", path, "-checkend", checkSeconds, "-noout"}
-	}
-
-	_, _, checkErr := e.exec.Run(ctx, args...)
-	result.Valid = checkErr == nil
-
 	return result, nil
 }

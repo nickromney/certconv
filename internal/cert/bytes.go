@@ -9,7 +9,6 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/pem"
-	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -29,10 +28,6 @@ func DetectTypeFromNameAndBytes(name string, data []byte) FileType {
 		return FileTypePFX
 	case ".pub":
 		return FileTypePublicKey
-	case ".der":
-		if _, err := x509.ParseCertificate(data); err == nil {
-			return FileTypeDER
-		}
 	case ".b64", ".base64":
 		return FileTypeBase64
 	case ".p7b", ".p7c":
@@ -99,7 +94,7 @@ func SummaryFromBytesWithPassword(name string, data []byte, password string) (*C
 	case FileTypePublicKey:
 		line, err := ReadFirstNonEmptyLineBytes(data)
 		if err == nil {
-			if pk, pkErr := ParseOpenSSHPublicKeyLine(line); pkErr == nil && pk != nil {
+			if pk, pkErr := ParseOpenSSHPublicKeyLine(line); pkErr == nil {
 				s.PublicKeyAlgorithm = pk.Algorithm
 				s.PublicKeyComment = pk.Comment
 				return s, nil
@@ -124,16 +119,12 @@ func ParsePFXCertificates(data []byte, password string) (*x509.Certificate, []*x
 		return cert, certs, nil
 	}
 
-	if errors.Is(err, pkcs12.ErrIncorrectPassword) || errors.Is(err, pkcs12.ErrDecryption) {
-		return nil, nil, fmt.Errorf("%w: %s", ErrPFXIncorrectPassword, err.Error())
-	}
-
 	trustCerts, trustErr := pkcs12.DecodeTrustStore(data, password)
 	if trustErr == nil && len(trustCerts) > 0 {
 		return trustCerts[0], trustCerts, nil
 	}
 
-	return nil, nil, classifyPFXBytesError(err, trustErr)
+	return nil, nil, classifyPFXBytesError(err)
 }
 
 // CertToDERBytes converts a PEM or combined PEM certificate to DER bytes.
@@ -176,9 +167,6 @@ func ReadFirstNonEmptyLineBytes(data []byte) (string, error) {
 }
 
 func populateSummaryFromCertificate(s *CertSummary, c *x509.Certificate) {
-	if s == nil || c == nil {
-		return
-	}
 	s.Subject = c.Subject.String()
 	s.Issuer = c.Issuer.String()
 	s.NotBefore = c.NotBefore.UTC().Format(time.RFC3339)
@@ -219,8 +207,8 @@ func hasOpenSSHPublicKeyMarkerBytes(data []byte) bool {
 	if err != nil {
 		return false
 	}
-	p, err := ParseOpenSSHPublicKeyLine(line)
-	return err == nil && p != nil
+	_, err = ParseOpenSSHPublicKeyLine(line)
+	return err == nil
 }
 
 func detectKeyTypeBytes(data []byte) KeyType {
@@ -277,7 +265,9 @@ func describePublicKeyValue(pub any) string {
 
 func looksLikeBase64Bytes(data []byte) bool {
 	content := compactWhitespace(string(data))
-	if content == "" || strings.Contains(content, "-----BEGIN") {
+	// An empty string decodes cleanly, so it has to be ruled out by hand. PEM
+	// needs no such check: '-' is not in the base64 alphabet.
+	if content == "" {
 		return false
 	}
 	if _, err := base64.StdEncoding.DecodeString(content); err == nil {

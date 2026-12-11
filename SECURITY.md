@@ -11,6 +11,8 @@ certconv is a local-only tool. It reads certificate files from your filesystem a
 
 Passwords for PFX operations are passed via file descriptors or temp files, never via command-line arguments visible in `ps` output.
 
+Verified by: `test/arch/invariants_test.go` (no network client is linked in, nothing generates keys or certificates, no write can replace an existing file, the config file is only read) and `internal/cert/engine_contract_test.go` (every operation that writes refuses an existing destination and leaves the directory untouched; every secret reaches OpenSSL through a file descriptor and never appears in its arguments).
+
 ## Reporting a Vulnerability
 
 If you find a security issue (e.g. a path traversal, command injection via crafted filenames, or a dependency vulnerability), please report it privately:

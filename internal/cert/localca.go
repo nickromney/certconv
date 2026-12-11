@@ -159,10 +159,11 @@ func parseCACertFile(path, source string) []LocalCAEntry {
 		if block == nil {
 			break
 		}
-		if block.Type != "CERTIFICATE" {
+		der, ok := CertBlockDER(block)
+		if !ok {
 			continue
 		}
-		c, err := x509.ParseCertificate(block.Bytes)
+		c, err := x509.ParseCertificate(der)
 		if err != nil {
 			continue
 		}

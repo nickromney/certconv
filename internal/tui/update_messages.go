@@ -2,7 +2,6 @@ package tui
 
 import (
 	"context"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -328,87 +327,11 @@ func (m Model) autoMatchEnabled() bool {
 	return m.autoMatchKey
 }
 
-const autoMatchMaxCandidates = 10
-
 func (m Model) autoMatchKeyCmd(certPath string) tea.Cmd {
 	return func() tea.Msg {
-		ctx := m.ctx()
-		if err := ctx.Err(); err != nil {
-			return AutoKeyMatchMsg{CertPath: certPath, Err: err}
-		}
-
-		entries, err := os.ReadDir(filepath.Dir(certPath))
-		if err != nil {
-			return AutoKeyMatchMsg{CertPath: certPath, Err: err}
-		}
-
-		matcher := m.engine.NewKeyMatcher(certPath)
-		seen := map[string]bool{}
-		attempts := 0
-		for _, keyPath := range autoMatchCandidates(certPath, entries) {
-			if err := ctx.Err(); err != nil {
-				return AutoKeyMatchMsg{CertPath: certPath, Err: err}
-			}
-			if keyPath == "" || seen[keyPath] {
-				continue
-			}
-			seen[keyPath] = true
-
-			ft, _ := cert.DetectType(keyPath)
-			if ft != cert.FileTypeKey && ft != cert.FileTypeCombined {
-				continue
-			}
-
-			// Only consider private keys for matching.
-			if err := cert.ValidatePEMKey(keyPath); err != nil {
-				continue
-			}
-
-			if attempts >= autoMatchMaxCandidates {
-				break
-			}
-			attempts++
-
-			r, err := matcher.Match(ctx, keyPath, "")
-			if err != nil {
-				continue
-			}
-			if r != nil && r.Match {
-				return AutoKeyMatchMsg{CertPath: certPath, KeyPath: keyPath}
-			}
-		}
-
-		return AutoKeyMatchMsg{CertPath: certPath, KeyPath: ""}
+		keyPath, err := m.engine.FindMatchingKey(m.ctx(), certPath)
+		return AutoKeyMatchMsg{CertPath: certPath, KeyPath: keyPath, Err: err}
 	}
-}
-
-// autoMatchCandidates lists paths that may hold certPath's key, likeliest first.
-// It may contain duplicates and files that do not exist.
-func autoMatchCandidates(certPath string, entries []os.DirEntry) []string {
-	dir := filepath.Dir(certPath)
-	base := strings.TrimSuffix(filepath.Base(certPath), filepath.Ext(certPath))
-	var candidates []string
-
-	// Preferred sibling names.
-	for _, name := range []string{base + ".key", base + ".pem"} {
-		p := filepath.Join(dir, name)
-		if p != certPath {
-			candidates = append(candidates, p)
-		}
-	}
-
-	// Then scan directory for likely key files.
-	for _, e := range entries {
-		name := e.Name()
-		if e.IsDir() || strings.HasPrefix(name, ".") {
-			continue
-		}
-		ext := strings.ToLower(filepath.Ext(name))
-		if ext == ".key" || ext == ".pem" {
-			candidates = append(candidates, filepath.Join(dir, name))
-		}
-	}
-	return candidates
 }
 
 func (m Model) updateActionSelected(msg ActionSelectedMsg) (tea.Model, tea.Cmd) {
