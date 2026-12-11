@@ -76,9 +76,28 @@ func writeFileExclusive(dest string, data []byte, perm os.FileMode) error {
 	return err
 }
 
+// ErrEmptyOutput means a conversion claimed success but produced nothing.
+var ErrEmptyOutput = errors.New("conversion produced no output")
+
+// requireOutput refuses a staged file that is missing or empty, so that an
+// openssl which exits 0 without writing is never published as a result.
+func requireOutput(tmp string) error {
+	info, err := os.Stat(tmp)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrEmptyOutput, err)
+	}
+	if info.Size() == 0 {
+		return ErrEmptyOutput
+	}
+	return nil
+}
+
 // commitTempFile links tmp into dest (atomic no-overwrite) and removes tmp.
 // tmp must be on the same filesystem as dest.
 func commitTempFile(tmp, dest string, perm os.FileMode) error {
+	if err := requireOutput(tmp); err != nil {
+		return err
+	}
 	if err := ensureNotExists(dest); err != nil {
 		_ = os.Remove(tmp)
 		return err
@@ -121,6 +140,12 @@ type stagedOutput struct {
 }
 
 func commitStagedOutputs(outputs []stagedOutput) (err error) {
+	// Nothing is published unless every output has content.
+	for _, output := range outputs {
+		if err := requireOutput(output.tmp); err != nil {
+			return fmt.Errorf("%s: %w", filepath.Base(output.dest), err)
+		}
+	}
 	published := make([]stagedOutput, 0, len(outputs))
 	defer func() {
 		if err == nil {

@@ -186,7 +186,7 @@ func runQuickDER(cmd *cobra.Command, engine *cert.Engine, args []string, passwor
 	if err != nil {
 		return err
 	}
-	out, err := quickDERBytes(context.Background(), engine, input, password.value, keyPassword.value)
+	out, err := engine.DERBytes(context.Background(), input, password.value, keyPassword.value)
 	if err != nil {
 		return err
 	}

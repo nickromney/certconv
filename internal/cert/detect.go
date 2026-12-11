@@ -114,8 +114,8 @@ func hasOpenSSHPublicKeyMarker(path string) bool {
 	if err != nil {
 		return false
 	}
-	p, err := ParseOpenSSHPublicKeyLine(line)
-	return err == nil && p != nil
+	_, err = ParseOpenSSHPublicKeyLine(line)
+	return err == nil
 }
 
 // IsDEREncoded checks if a file starts with the ASN.1 SEQUENCE tag (0x30).
@@ -127,8 +127,8 @@ func IsDEREncoded(path string) (bool, error) {
 	defer func() { _ = f.Close() }()
 
 	buf := make([]byte, 1)
-	n, err := f.Read(buf)
-	if err != nil || n == 0 {
+	// A file read returns an error (io.EOF) whenever it returns no bytes.
+	if _, err := f.Read(buf); err != nil {
 		return false, err
 	}
 	return buf[0] == 0x30, nil

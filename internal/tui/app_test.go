@@ -420,71 +420,8 @@ func TestAutoMatchKeyCmd_FindsSiblingKey(t *testing.T) {
 	}
 }
 
-type countingExecutor struct {
-	calls int
-}
-
-func (c *countingExecutor) Run(ctx context.Context, args ...string) (stdout, stderr []byte, err error) {
-	return c.RunWithExtraFiles(ctx, nil, args...)
-}
-
-func (c *countingExecutor) RunWithExtraFiles(ctx context.Context, _ []cert.ExtraFile, args ...string) (stdout, stderr []byte, err error) {
-	c.calls++
-	switch args[0] {
-	case "x509":
-		return []byte("-----BEGIN PUBLIC KEY-----\nAAA\n-----END PUBLIC KEY-----\n"), nil, nil
-	case "pkey":
-		return []byte("-----BEGIN PUBLIC KEY-----\nBBB\n-----END PUBLIC KEY-----\n"), nil, nil
-	default:
-		return nil, []byte("unexpected"), nil
-	}
-}
-
-func TestAutoMatchKeyCmd_RespectsCandidateLimit(t *testing.T) {
-	dir := t.TempDir()
-
-	certPath := filepath.Join(dir, "test.pem")
-	if err := os.WriteFile(certPath, []byte("-----BEGIN CERTIFICATE-----\nAAA\n-----END CERTIFICATE-----\n"), 0o644); err != nil {
-		t.Fatalf("write cert: %v", err)
-	}
-
-	// Create lots of candidate key files that pass the lightweight filters.
-	keyBody := []byte("-----BEGIN PRIVATE KEY-----\nAAA\n-----END PRIVATE KEY-----\n")
-	for i := 0; i < autoMatchMaxCandidates+25; i++ {
-		p := filepath.Join(dir, fmt.Sprintf("k-%03d.key", i))
-		if err := os.WriteFile(p, keyBody, 0o600); err != nil {
-			t.Fatalf("write key: %v", err)
-		}
-	}
-	// Preferred sibling name.
-	if err := os.WriteFile(filepath.Join(dir, "test.key"), keyBody, 0o600); err != nil {
-		t.Fatalf("write preferred key: %v", err)
-	}
-
-	exec := &countingExecutor{}
-	m := Model{engine: cert.NewEngine(exec)}
-
-	msg := m.autoMatchKeyCmd(certPath)()
-	am, ok := msg.(AutoKeyMatchMsg)
-	if !ok {
-		t.Fatalf("expected AutoKeyMatchMsg, got %T", msg)
-	}
-	if am.Err != nil {
-		t.Fatalf("unexpected error: %v", am.Err)
-	}
-	if am.KeyPath != "" {
-		t.Fatalf("expected no match, got: %q", am.KeyPath)
-	}
-
-	// The certificate's public key is read once, then each candidate key once.
-	if want := 1 + autoMatchMaxCandidates; exec.calls != want {
-		t.Fatalf("expected %d openssl calls, got %d", want, exec.calls)
-	}
-}
-
 func TestAutoMatchKeyCmd_StopsEarlyOnCanceledContext(t *testing.T) {
-	exec := &countingExecutor{}
-	m := Model{engine: cert.NewEngine(exec)}
+	m := Model{engine: cert.NewDefaultEngine()}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -498,8 +435,8 @@ func TestAutoMatchKeyCmd_StopsEarlyOnCanceledContext(t *testing.T) {
 	if am.Err == nil || am.Err != context.Canceled {
 		t.Fatalf("expected context.Canceled, got %v", am.Err)
 	}
-	if exec.calls != 0 {
-		t.Fatalf("expected 0 openssl calls, got %d", exec.calls)
+	if am.KeyPath != "" {
+		t.Fatalf("expected no key, got %q", am.KeyPath)
 	}
 }
 

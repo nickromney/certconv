@@ -15,16 +15,21 @@ type FromP7BResult struct {
 	CertFiles []string `json:"cert_files"`
 }
 
+// p7bCertsPEM returns the certificates in a P7B file as PEM.
+func (e *Engine) p7bCertsPEM(ctx context.Context, path string) ([]byte, error) {
+	stdout, stderr, err := e.exec.Run(ctx, "pkcs7", "-print_certs", "-in", path)
+	if err != nil {
+		return nil, fmt.Errorf("read p7b: %w", preferStderr(err, stderr))
+	}
+	return stdout, nil
+}
+
 // P7BSummary extracts the first certificate from a P7B file and returns
 // a CertSummary for it.
 func (e *Engine) P7BSummary(ctx context.Context, path string) (*CertSummary, error) {
-	stdout, stderr, err := e.exec.Run(ctx, "pkcs7", "-print_certs", "-in", path)
+	stdout, err := e.p7bCertsPEM(ctx, path)
 	if err != nil {
-		msg := strings.TrimSpace(string(stderr))
-		if msg == "" {
-			msg = err.Error()
-		}
-		return nil, fmt.Errorf("read p7b: %s", msg)
+		return nil, err
 	}
 
 	s := &CertSummary{
@@ -44,13 +49,9 @@ func (e *Engine) P7BSummary(ctx context.Context, path string) (*CertSummary, err
 
 // P7BDetails returns the full text details of the first certificate in a P7B.
 func (e *Engine) P7BDetails(ctx context.Context, path string) (*CertDetails, error) {
-	stdout, stderr, err := e.exec.Run(ctx, "pkcs7", "-print_certs", "-in", path)
+	stdout, err := e.p7bCertsPEM(ctx, path)
 	if err != nil {
-		msg := strings.TrimSpace(string(stderr))
-		if msg == "" {
-			msg = err.Error()
-		}
-		return nil, fmt.Errorf("read p7b: %s", msg)
+		return nil, err
 	}
 
 	// Write extracted PEM to temp file for x509 -text.
@@ -79,13 +80,9 @@ func (e *Engine) P7BDetails(ctx context.Context, path string) (*CertDetails, err
 
 // FromP7B extracts all certificates from a P7B file to individual PEM files.
 func (e *Engine) FromP7B(ctx context.Context, path, outDir string) (*FromP7BResult, error) {
-	stdout, stderr, err := e.exec.Run(ctx, "pkcs7", "-print_certs", "-in", path)
+	stdout, err := e.p7bCertsPEM(ctx, path)
 	if err != nil {
-		msg := strings.TrimSpace(string(stderr))
-		if msg == "" {
-			msg = err.Error()
-		}
-		return nil, fmt.Errorf("read p7b: %s", msg)
+		return nil, err
 	}
 
 	// Split PEM output into individual certificate blocks.

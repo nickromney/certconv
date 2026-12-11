@@ -1,4 +1,4 @@
-.PHONY: all prereqs build dev build-all install clean test test-cover cover-html check vet lint deadcode vuln fmt certs generate-local download-letsencrypt shellcheck hooks man docker alfred-workflow help
+.PHONY: all prereqs build dev build-all install clean test test-cover cover-html check vet lint deadcode mutation mutation-execute vuln fmt certs generate-local download-letsencrypt shellcheck hooks man docker alfred-workflow help
 
 .DEFAULT_GOAL := help
 
@@ -28,6 +28,7 @@ prereqs: ## Install the pinned project toolchain
 	mise exec -- golangci-lint version
 	mise exec -- govulncheck -version
 	mise exec -- sh -c 'command -v deadcode'
+	mise exec -- sh -c 'command -v gremlins'
 
 
 build: ## Build for the current platform
@@ -76,6 +77,12 @@ lint: ## Run the pinned golangci-lint
 
 deadcode: ## Fail on production code that no command reaches (tests do not count as callers)
 	mise exec -- scripts/hooks/check-deadcode.sh
+
+mutation: ## Plan mutation testing of the engine and config packages (dry run; MUTATION_ARGS="--package internal/cert")
+	mise exec -- scripts/mutation-test.sh $(MUTATION_ARGS)
+
+mutation-execute: ## Run mutation testing; nonzero exit when an unrecorded mutant survives
+	mise exec -- scripts/mutation-test.sh $(MUTATION_ARGS) --execute
 
 vuln: ## Run the pinned govulncheck
 	mise exec -- govulncheck ./...

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -29,7 +30,7 @@ func (f *fakeExecutor) RunWithExtraFiles(ctx context.Context, _ []ExtraFile, arg
 	switch args[0] {
 	case "pkcs12":
 		// Simulate OpenSSL 3 failing to load legacy provider on first attempt.
-		if !hasArg(args, "-legacy") {
+		if !slices.Contains(args, "-legacy") {
 			return nil, []byte("...inner_evp_generic_fetch:unsupported..."), errors.New("exit status 1")
 		}
 		// Second attempt with -legacy succeeds and returns PEM (content isn't parsed by our fake x509).
@@ -70,10 +71,10 @@ func TestEngine_Summary_PFX_RetriesWithLegacy(t *testing.T) {
 	if len(exec.calls) < 2 {
 		t.Fatalf("expected at least 2 openssl calls, got %d", len(exec.calls))
 	}
-	if exec.calls[0][0] != "pkcs12" || hasArg(exec.calls[0], "-legacy") {
+	if exec.calls[0][0] != "pkcs12" || slices.Contains(exec.calls[0], "-legacy") {
 		t.Fatalf("expected first call to be pkcs12 without -legacy, got %v", exec.calls[0])
 	}
-	if exec.calls[1][0] != "pkcs12" || !hasArg(exec.calls[1], "-legacy") {
+	if exec.calls[1][0] != "pkcs12" || !slices.Contains(exec.calls[1], "-legacy") {
 		t.Fatalf("expected second call to be pkcs12 with -legacy, got %v", exec.calls[1])
 	}
 }

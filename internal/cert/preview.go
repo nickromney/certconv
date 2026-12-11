@@ -13,6 +13,13 @@ func (e *Engine) CertDER(ctx context.Context, pemCertPath string) ([]byte, error
 		// Combined PEM (.key with cert) is still acceptable as long as it has a cert marker.
 		return nil, err
 	}
+	// Fast path, as in ToDER: a certificate crypto/x509 can parse is already
+	// DER inside its PEM block, so no openssl process is needed.
+	if data, err := os.ReadFile(pemCertPath); err == nil {
+		if der, err := CertToDERBytes(data); err == nil {
+			return der, nil
+		}
+	}
 	stdout, stderr, err := e.exec.Run(ctx, "x509", "-in", pemCertPath, "-outform", "DER")
 	if err != nil {
 		msg := string(stderr)
@@ -42,7 +49,7 @@ func (e *Engine) PFXBytes(ctx context.Context, certPath, keyPath, password, caPa
 	if err != nil {
 		return nil, fmt.Errorf("match check: %w", err)
 	}
-	if m == nil || !m.Match {
+	if !m.Match {
 		return nil, fmt.Errorf("private key does NOT match certificate")
 	}
 

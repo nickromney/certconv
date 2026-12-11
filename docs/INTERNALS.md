@@ -17,6 +17,10 @@ internal/
 `cert` and `config`, but never on each other. This means the CLI and TUI
 are two independent frontends over the same engine.
 
+Verified by: the `depguard` rules in `.golangci.yml` (direct imports) and
+`TestLayeringHoldsThroughIndirectImports` in `test/arch/invariants_test.go`
+(imports that arrive through another package).
+
 ## cert: the Engine pattern
 
 All certificate operations hang off a single `Engine` struct that wraps an
@@ -64,6 +68,16 @@ a temp file with `0o600` permissions (not enforced on Windows), rewrites `fd:N` 
 and cleans up via a deferred `cleanup()` function. Less ideal (secrets hit
 disk briefly), but still avoids `argv` exposure.
 
+Verified by: `TestSecretsReachOpenSSLByFileDescriptorNeverArgv` in
+`internal/cert/engine_contract_test.go` (every operation that takes a
+password, against the real `openssl`),
+`TestOSExecutor_HandsSecretsToTheChildOnDescriptorsOnly` in
+`internal/cert/openssl_exec_test.go` (what the child process receives, and
+that nothing is written to the temp directory) and
+`TestNoPassphraseIsBuiltIntoAnArgument` in `test/arch/invariants_test.go`.
+The Windows fallback is covered by `TestRewriteArgsWithTempSecretFiles`, run
+on every platform; nothing here runs `openssl` on Windows itself.
+
 ## Atomic no-overwrite file output
 
 Certificate tools handle irreplaceable material (private keys). Accidentally
@@ -107,6 +121,15 @@ and a hard guarantee in the race-condition case.
 When a path exists, `NextAvailablePath` scans `file-1.ext`, `file-2.ext`, ...
 up to `file-9999.ext`. The `OutputExistsError` type carries both the original
 path and the suggestion, so the CLI/TUI can surface it without re-checking.
+
+Verified by: `TestEveryWriterRefusesAnExistingDestination` in
+`internal/cert/engine_contract_test.go` (each writing operation, with the
+output directory compared before and after),
+`TestConversions_LoseTheRaceForADestinationCleanly` in
+`internal/cert/engine_behaviour_test.go` (the destination appears after the
+first check, while openssl is writing) and
+`TestNoWriteCanReplaceAnExistingFile` in `test/arch/invariants_test.go` (no
+`os.Create`, `os.Rename` or unlisted `os.WriteFile` in shipped code).
 
 ## PKCS#12 legacy provider retry
 
@@ -208,6 +231,9 @@ Boolean parsing accepts `true/false/yes/no/on/off/1/0`.
 
 certconv never writes the config file.
 
+Verified by: `TestConfigPackageOnlyReadsAndHasNoDependencies` in
+`test/arch/invariants_test.go`.
+
 ## tui: Elm architecture via Bubbletea
 
 The TUI follows the standard Bubbletea (Elm) architecture: a single `Model`
@@ -294,6 +320,9 @@ the destination with the temp file's permissions. This is always safe in the
 conservative direction: key files target `0o600` (same as the temp default),
 and cert files target `0o644` (briefly more restrictive than intended, never
 less).
+
+Verified by: `TestOutputsThatCanHoldAKeyArePrivate` in
+`internal/cert/engine_contract_test.go`.
 
 ### Themes
 

@@ -69,10 +69,14 @@ func (e *Engine) ToPFX(ctx context.Context, certPath, keyPath, outputPath, passw
 
 // FromPFX extracts cert, key, and optionally CA certs from a PFX file.
 func (e *Engine) FromPFX(ctx context.Context, inputPath, outputDir, password string) (*FromPFXResult, error) {
-	// Validate PFX
+	// Reading the certificate is also the check that the file is a PFX this
+	// password opens: openssl decrypts the whole file whatever it is asked to
+	// print. The certificate is taken from stdout so that nothing is created
+	// until the file is known to be good.
 	extra := []ExtraFile{{Data: []byte(password)}}
-	_, stderr, err := e.runPKCS12WithExtraFiles(ctx, extra,
-		"pkcs12", "-in", inputPath, "-noout",
+	pfx := &pfxReader{engine: e} // three runs over the same file
+	certPEM, stderr, err := pfx.run(ctx, extra,
+		"pkcs12", "-in", inputPath, "-clcerts", "-nokeys",
 		"-passin", fdArg(0),
 	)
 	if err != nil {
@@ -109,15 +113,13 @@ func (e *Engine) FromPFX(ctx context.Context, inputPath, outputDir, password str
 
 	passArgs := []string{"-passin", fdArg(0)}
 
-	// Extract certificate
+	// Stage the certificate read above.
 	tmpCert, err := newTempPath(result.CertFile)
 	if err != nil {
 		return nil, fmt.Errorf("create temp cert file: %w", err)
 	}
 	defer func() { _ = os.Remove(tmpCert) }()
-	certArgs := append([]string{"pkcs12", "-in", inputPath, "-clcerts", "-nokeys"}, passArgs...)
-	certArgs = append(certArgs, "-out", tmpCert)
-	if _, _, err := e.runPKCS12WithExtraFiles(ctx, extra, certArgs...); err != nil {
+	if err := fillTempFile(tmpCert, certPEM); err != nil {
 		return nil, fmt.Errorf("extract certificate: %w", err)
 	}
 	// Extract private key
@@ -128,7 +130,7 @@ func (e *Engine) FromPFX(ctx context.Context, inputPath, outputDir, password str
 	defer func() { _ = os.Remove(tmpKey) }()
 	keyArgs := append([]string{"pkcs12", "-in", inputPath, "-nocerts", "-nodes"}, passArgs...)
 	keyArgs = append(keyArgs, "-out", tmpKey)
-	if _, _, err := e.runPKCS12WithExtraFiles(ctx, extra, keyArgs...); err != nil {
+	if _, _, err := pfx.run(ctx, extra, keyArgs...); err != nil {
 		return nil, fmt.Errorf("extract private key: %w", err)
 	}
 	outputs := []stagedOutput{
@@ -145,15 +147,12 @@ func (e *Engine) FromPFX(ctx context.Context, inputPath, outputDir, password str
 	defer func() { _ = os.Remove(tmpCA) }()
 	caArgs := append([]string{"pkcs12", "-in", inputPath, "-cacerts", "-nokeys"}, passArgs...)
 	caArgs = append(caArgs, "-out", tmpCA)
-	_, _, _ = e.runPKCS12WithExtraFiles(ctx, extra, caArgs...) // CA certs are optional
+	_, _, _ = pfx.run(ctx, extra, caArgs...) // CA certs are optional
 
-	// Check if CA file has content
-	if info, err := os.Stat(tmpCA); err == nil && info.Size() > 0 {
-		content, err := os.ReadFile(tmpCA)
-		if err == nil && strings.Contains(string(content), "BEGIN CERTIFICATE") {
-			outputs = append(outputs, stagedOutput{tmpCA, caFile, 0o644})
-			result.CAFile = caFile
-		}
+	// Publish the CA file only if openssl wrote a certificate into it.
+	if content, err := os.ReadFile(tmpCA); err == nil && strings.Contains(string(content), "BEGIN CERTIFICATE") {
+		outputs = append(outputs, stagedOutput{tmpCA, caFile, 0o644})
+		result.CAFile = caFile
 	}
 
 	if err := commitStagedOutputs(outputs); err != nil {
@@ -210,12 +209,6 @@ func (e *Engine) ToDER(ctx context.Context, inputPath, outputPath string, isKey 
 		if err := commitTempFile(tmp, outputPath, 0o644); err != nil {
 			return err
 		}
-	}
-
-	// Verify output was created and non-empty
-	info, err := os.Stat(outputPath)
-	if err != nil || info.Size() == 0 {
-		return fmt.Errorf("conversion to DER failed: output file is empty or missing")
 	}
 	return nil
 }
@@ -275,11 +268,6 @@ func (e *Engine) FromDER(ctx context.Context, inputPath, outputPath string, isKe
 			return err
 		}
 	}
-
-	info, err := os.Stat(outputPath)
-	if err != nil || info.Size() == 0 {
-		return fmt.Errorf("conversion from DER failed: output file is empty or missing")
-	}
 	return nil
 }
 
@@ -294,7 +282,12 @@ func convertCertFilePureGo(inputPath, tmp string, transform func([]byte) ([]byte
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(tmp, out, 0o600)
+	return fillTempFile(tmp, out)
+}
+
+// fillTempFile writes data to a temp file its caller made with newTempPath.
+func fillTempFile(tmp string, data []byte) error {
+	return os.WriteFile(tmp, data, 0o600)
 }
 
 // ToBase64 encodes a file to raw base64 (no line breaks).
@@ -370,11 +363,8 @@ func (e *Engine) CombinePEM(ctx context.Context, certPath, keyPath, outputPath, 
 		return fmt.Errorf("read key: %w", err)
 	}
 
-	var combined []byte
-	combined = append(combined, certData...)
-	if len(combined) > 0 && combined[len(combined)-1] != '\n' {
-		combined = append(combined, '\n')
-	}
+	// Each part must end its last line, or the next BEGIN marker is unreadable.
+	combined := withTrailingNewline(certData)
 	combined = append(combined, keyData...)
 
 	if caPath != "" {
@@ -382,10 +372,7 @@ func (e *Engine) CombinePEM(ctx context.Context, certPath, keyPath, outputPath, 
 		if err != nil {
 			return fmt.Errorf("read CA: %w", err)
 		}
-		if len(combined) > 0 && combined[len(combined)-1] != '\n' {
-			combined = append(combined, '\n')
-		}
-		combined = append(combined, caData...)
+		combined = append(withTrailingNewline(combined), caData...)
 	}
 
 	if err := writeFileExclusive(outputPath, combined, 0o600); err != nil {

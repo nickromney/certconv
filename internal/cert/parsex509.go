@@ -7,7 +7,6 @@ import (
 	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/x509"
-	"encoding/hex"
 	"encoding/pem"
 	"fmt"
 	"os"
@@ -35,10 +34,11 @@ func ParseCertBytes(data []byte) (*x509.Certificate, error) {
 			break
 		}
 		rest = r
-		if block.Type != "CERTIFICATE" {
+		der, ok := CertBlockDER(block)
+		if !ok {
 			continue
 		}
-		return x509.ParseCertificate(block.Bytes)
+		return x509.ParseCertificate(der)
 	}
 
 	// DER fallback.
@@ -47,10 +47,6 @@ func ParseCertBytes(data []byte) (*x509.Certificate, error) {
 
 // EnrichSummary populates the crypto/x509 parsed fields on a CertSummary.
 func EnrichSummary(s *CertSummary, c *x509.Certificate) {
-	if s == nil || c == nil {
-		return
-	}
-
 	s.SANs = collectSANs(c)
 	s.SignatureAlgorithm = c.SignatureAlgorithm.String()
 	s.PublicKeyInfo = describePublicKey(c)
@@ -58,9 +54,7 @@ func EnrichSummary(s *CertSummary, c *x509.Certificate) {
 	s.ExtKeyUsage = describeExtKeyUsage(c.ExtKeyUsage)
 	s.IsCA = c.IsCA
 	s.IsSelfSigned = c.Subject.String() == c.Issuer.String()
-
-	fp := sha256.Sum256(c.Raw)
-	s.Fingerprint = formatFingerprint(hex.EncodeToString(fp[:]))
+	s.Fingerprint = FormatCertFingerprint(c)
 }
 
 func collectSANs(c *x509.Certificate) []string {
@@ -146,18 +140,6 @@ func describeExtKeyUsage(ekus []x509.ExtKeyUsage) []string {
 	return usages
 }
 
-func formatFingerprint(hex string) string {
-	var parts []string
-	for i := 0; i < len(hex); i += 2 {
-		end := i + 2
-		if end > len(hex) {
-			end = len(hex)
-		}
-		parts = append(parts, strings.ToUpper(hex[i:end]))
-	}
-	return strings.Join(parts, ":")
-}
-
 // FormatSANsShort returns a compact one-line summary of SANs for display
 // in the summary pane. Long lists are truncated.
 func FormatSANsShort(sans []string) string {
@@ -205,6 +187,10 @@ func DescribeExtKeyUsageList(ekus []x509.ExtKeyUsage) []string {
 // FormatCertFingerprint returns the SHA-256 fingerprint of a certificate in
 // colon-separated hex format.
 func FormatCertFingerprint(c *x509.Certificate) string {
-	fp := sha256.Sum256(c.Raw)
-	return formatFingerprint(hex.EncodeToString(fp[:]))
+	sum := sha256.Sum256(c.Raw)
+	parts := make([]string, len(sum))
+	for i, b := range sum {
+		parts[i] = fmt.Sprintf("%02X", b)
+	}
+	return strings.Join(parts, ":")
 }

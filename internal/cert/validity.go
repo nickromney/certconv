@@ -25,10 +25,9 @@ func CheckValidity(notBefore, notAfter, now time.Time) (before, after ValidityNo
 		// Compare times, not whole days: a certificate that expired an hour ago
 		// has zero days left but is expired.
 		days := daysBetween(now, notAfter)
-		switch {
-		case now.After(notAfter):
+		if now.After(notAfter) {
 			after = ValidityNote{Text: "EXPIRED (" + FormatDays(-days) + " ago)", Invalid: true}
-		case days <= expiringSoonDays:
+		} else if days <= expiringSoonDays {
 			after = ValidityNote{Text: "expires in " + FormatDays(days)}
 		}
 	}

@@ -3,6 +3,7 @@ package cert
 import (
 	"crypto/rsa"
 	"crypto/x509"
+	"slices"
 	"time"
 )
 
@@ -129,14 +130,7 @@ func checkCAAsLeaf(c *x509.Certificate) []LintIssue {
 	if !c.IsCA {
 		return nil
 	}
-	hasServerAuth := false
-	for _, eku := range c.ExtKeyUsage {
-		if eku == x509.ExtKeyUsageServerAuth {
-			hasServerAuth = true
-			break
-		}
-	}
-	if !hasServerAuth {
+	if !slices.Contains(c.ExtKeyUsage, x509.ExtKeyUsageServerAuth) {
 		return nil
 	}
 	if c.KeyUsage&x509.KeyUsageCertSign != 0 {

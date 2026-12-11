@@ -7,6 +7,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/nickromney/certconv/internal/cert"
 )
 
 func chainSummaryForFile(path string) (string, bool) {
@@ -53,11 +55,12 @@ func parseCertificates(data []byte) []*x509.Certificate {
 		}
 		rest = r
 
-		if block.Type != "CERTIFICATE" {
+		der, ok := cert.CertBlockDER(block)
+		if !ok {
 			continue
 		}
 
-		c, err := x509.ParseCertificate(block.Bytes)
+		c, err := x509.ParseCertificate(der)
 		if err != nil {
 			continue
 		}

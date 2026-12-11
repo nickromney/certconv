@@ -40,10 +40,7 @@ func ParseOpenSSHPublicKeyLine(line string) (*OpenSSHPublicKey, error) {
 		}
 	}
 
-	comment := ""
-	if len(parts) > 2 {
-		comment = strings.Join(parts[2:], " ")
-	}
+	comment := strings.Join(parts[2:], " ")
 
 	return &OpenSSHPublicKey{
 		Algorithm: algo,

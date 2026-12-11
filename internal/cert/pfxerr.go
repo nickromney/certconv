@@ -32,37 +32,26 @@ func pfxReadError(err error, stderr []byte) error {
 	msg := strings.TrimSpace(string(stderr))
 	lower := strings.ToLower(msg)
 
-	switch {
-	case strings.Contains(lower, "inner_evp_generic_fetch:unsupported") ||
-		strings.Contains(lower, "inner_evp_generic_fetch:unsup"):
-		if msg != "" {
-			return fmt.Errorf("%w: %s", ErrPFXLegacyUnsupported, msg)
-		}
-		return ErrPFXLegacyUnsupported
-
-	case strings.Contains(lower, "mac verify failure") ||
+	// Each of these matched text in stderr, so msg is never empty there.
+	if isPKCS12LegacyProviderError(stderr) {
+		return fmt.Errorf("%w: %s", ErrPFXLegacyUnsupported, msg)
+	}
+	if strings.Contains(lower, "mac verify failure") ||
 		strings.Contains(lower, "mac verify error") ||
 		strings.Contains(lower, "invalid password") ||
 		strings.Contains(lower, "bad decrypt") ||
-		strings.Contains(lower, "password") && strings.Contains(lower, "incorrect"):
-		if msg != "" {
-			return fmt.Errorf("%w: %s", ErrPFXIncorrectPassword, msg)
-		}
-		return ErrPFXIncorrectPassword
-
-	case strings.Contains(lower, "expecting an asn1 sequence") ||
+		strings.Contains(lower, "password") && strings.Contains(lower, "incorrect") {
+		return fmt.Errorf("%w: %s", ErrPFXIncorrectPassword, msg)
+	}
+	if strings.Contains(lower, "expecting an asn1 sequence") ||
 		strings.Contains(lower, "not a pkcs12") ||
-		strings.Contains(lower, "not a pkcs#12") ||
 		strings.Contains(lower, "not a pkcs#12") ||
 		// LibreSSL/OpenSSL can emit generic ASN.1 decode errors for non-PKCS12 inputs.
 		(strings.Contains(lower, "asn1") && (strings.Contains(lower, "wrong tag") ||
 			strings.Contains(lower, "nested asn1 error") ||
 			strings.Contains(lower, "not enough data") ||
-			strings.Contains(lower, "type=pkcs12"))):
-		if msg != "" {
-			return fmt.Errorf("%w: %s", ErrPFXNotPKCS12, msg)
-		}
-		return ErrPFXNotPKCS12
+			strings.Contains(lower, "type=pkcs12"))) {
+		return fmt.Errorf("%w: %s", ErrPFXNotPKCS12, msg)
 	}
 
 	if msg != "" {
@@ -72,14 +61,9 @@ func pfxReadError(err error, stderr []byte) error {
 	return err
 }
 
-func classifyPFXBytesError(err error, fallback error) error {
-	if err == nil {
-		err = fallback
-	}
-	if err == nil {
-		return nil
-	}
-
+// classifyPFXBytesError maps a go-pkcs12 decode failure onto the PFX errors
+// callers test for. err must not be nil.
+func classifyPFXBytesError(err error) error {
 	switch {
 	case errors.Is(err, pkcs12.ErrIncorrectPassword), errors.Is(err, pkcs12.ErrDecryption):
 		return fmt.Errorf("%w: %s", ErrPFXIncorrectPassword, err.Error())
