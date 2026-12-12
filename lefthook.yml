@@ -13,3 +13,7 @@ pre-push:
   commands:
     local-ci:
       run: make check-local
+    verify-proofs:
+      run: >-
+        if command -v dafny >/dev/null 2>&1; then make verify-proofs;
+        else echo "dafny not installed; skipping proof verification"; fi

@@ -155,18 +155,7 @@ func detectKeyType(path string) KeyType {
 		return KeyTypePKCS8
 	}
 	defer func() { _ = f.Close() }()
-
-	scanner := bufio.NewScanner(f)
-	for scanner.Scan() {
-		line := scanner.Text()
-		if strings.Contains(line, "RSA PRIVATE KEY") {
-			return KeyTypeRSA
-		}
-		if strings.Contains(line, "EC PRIVATE KEY") {
-			return KeyTypeEC
-		}
-	}
-	return KeyTypePKCS8
+	return detectKeyTypeIn(f)
 }
 
 // Details returns the full text output of the certificate.

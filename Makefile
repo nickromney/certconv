@@ -1,4 +1,4 @@
-.PHONY: all prereqs build dev build-all install clean test test-cover cover-html check vet lint deadcode mutation mutation-execute vuln fmt certs generate-local download-letsencrypt shellcheck hooks man docker alfred-workflow help
+.PHONY: all prereqs build dev build-all install clean test test-cover cover-html check vet lint deadcode mutation mutation-execute vuln verify-proofs proof-vectors fmt certs generate-local download-letsencrypt shellcheck hooks man docker alfred-workflow help
 
 .DEFAULT_GOAL := help
 
@@ -129,6 +129,14 @@ alfred-workflow: build ## Package the Alfred workflow into dist/
 
 help: ## Show this help
 	@grep -hE '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-22s\033[0m %s\n", $$1, $$2}'
+
+verify-proofs: ## Verify the Dafny proofs in formal/ (needs dafny 4.x)
+	dafny verify formal/*.dfy
+
+proof-vectors: ## Regenerate the chain-order conformance vectors from the Dafny model (needs dafny + python3)
+	@tmp=$$(mktemp -d) && trap 'rm -rf "$$tmp"' EXIT && \
+	  dafny run --no-verify --target py --build "$$tmp/chain_order" formal/chain_order.dfy \
+	  | grep ' => ' > internal/cert/testdata/chain_order_vectors.txt
 
 # Local acceptance uses fixtures and builds; never launches the host app.
 .PHONY: test-core test-domain check-local
