@@ -9,7 +9,9 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/pem"
+	"errors"
 	"fmt"
+	"io"
 	"path/filepath"
 	"strings"
 	"time"
@@ -44,7 +46,7 @@ func DetectTypeFromNameAndBytes(name string, data []byte) FileType {
 	if hasKey {
 		return FileTypeKey
 	}
-	if hasPublicKeyMarkerBytes(data) || hasOpenSSHPublicKeyMarkerBytes(data) {
+	if hasPublicKeyMarkerIn(bytes.NewReader(data)) || isOpenSSHPublicKeyLine(ReadFirstNonEmptyLineBytes(data)) {
 		return FileTypePublicKey
 	}
 	if ext == ".key" {
@@ -88,7 +90,7 @@ func SummaryFromBytesWithPassword(name string, data []byte, password string) (*C
 		return s, nil
 
 	case FileTypeKey:
-		s.KeyType = detectKeyTypeBytes(data)
+		s.KeyType = detectKeyTypeIn(bytes.NewReader(data))
 		return s, nil
 
 	case FileTypePublicKey:
@@ -152,7 +154,13 @@ func CertFromDERBytes(data []byte) ([]byte, error) {
 // ReadFirstNonEmptyLineBytes returns the first non-empty trimmed line in a byte
 // slice.
 func ReadFirstNonEmptyLineBytes(data []byte) (string, error) {
-	sc := bufio.NewScanner(bytes.NewReader(data))
+	return firstNonEmptyLine(bytes.NewReader(data), "empty input")
+}
+
+// firstNonEmptyLine returns the first non-empty trimmed line read from r, or
+// an error saying emptyMsg when there is none.
+func firstNonEmptyLine(r io.Reader, emptyMsg string) (string, error) {
+	sc := bufio.NewScanner(r)
 	for sc.Scan() {
 		line := strings.TrimSpace(sc.Text())
 		if line == "" {
@@ -163,7 +171,7 @@ func ReadFirstNonEmptyLineBytes(data []byte) (string, error) {
 	if err := sc.Err(); err != nil {
 		return "", err
 	}
-	return "", fmt.Errorf("empty input")
+	return "", errors.New(emptyMsg)
 }
 
 func populateSummaryFromCertificate(s *CertSummary, c *x509.Certificate) {
@@ -192,8 +200,8 @@ func scanPEMMarkersBytes(data []byte) (hasCert, hasKey bool) {
 	return hasCert, hasKey
 }
 
-func hasPublicKeyMarkerBytes(data []byte) bool {
-	sc := bufio.NewScanner(bytes.NewReader(data))
+func hasPublicKeyMarkerIn(r io.Reader) bool {
+	sc := bufio.NewScanner(r)
 	for sc.Scan() {
 		if publicKeyHeaderRE.MatchString(strings.TrimSpace(sc.Text())) {
 			return true
@@ -202,8 +210,9 @@ func hasPublicKeyMarkerBytes(data []byte) bool {
 	return false
 }
 
-func hasOpenSSHPublicKeyMarkerBytes(data []byte) bool {
-	line, err := ReadFirstNonEmptyLineBytes(data)
+// isOpenSSHPublicKeyLine takes the result of reading a first non-empty line
+// and reports whether a line was read and it is an OpenSSH public key.
+func isOpenSSHPublicKeyLine(line string, err error) bool {
 	if err != nil {
 		return false
 	}
@@ -211,8 +220,9 @@ func hasOpenSSHPublicKeyMarkerBytes(data []byte) bool {
 	return err == nil
 }
 
-func detectKeyTypeBytes(data []byte) KeyType {
-	sc := bufio.NewScanner(bytes.NewReader(data))
+// detectKeyTypeIn determines key type by scanning PEM headers.
+func detectKeyTypeIn(r io.Reader) KeyType {
+	sc := bufio.NewScanner(r)
 	for sc.Scan() {
 		line := sc.Text()
 		if strings.Contains(line, "RSA PRIVATE KEY") {

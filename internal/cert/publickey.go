@@ -1,7 +1,6 @@
 package cert
 
 import (
-	"bufio"
 	"crypto/sha256"
 	"encoding/base64"
 	"fmt"
@@ -56,19 +55,7 @@ func ReadFirstNonEmptyLine(path string) (string, error) {
 		return "", err
 	}
 	defer func() { _ = f.Close() }()
-
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if line == "" {
-			continue
-		}
-		return line, nil
-	}
-	if err := sc.Err(); err != nil {
-		return "", err
-	}
-	return "", fmt.Errorf("empty file")
+	return firstNonEmptyLine(f, "empty file")
 }
 
 func looksLikeOpenSSHPublicKeyAlgo(algo string) bool {

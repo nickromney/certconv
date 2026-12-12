@@ -62,7 +62,7 @@ func DetectType(path string) (FileType, error) {
 	if hasPublicKeyMarker(path) {
 		return FileTypePublicKey, nil
 	}
-	if hasOpenSSHPublicKeyMarker(path) {
+	if isOpenSSHPublicKeyLine(ReadFirstNonEmptyLine(path)) {
 		return FileTypePublicKey, nil
 	}
 
@@ -99,23 +99,7 @@ func hasPublicKeyMarker(path string) bool {
 		return false
 	}
 	defer func() { _ = f.Close() }()
-
-	scanner := bufio.NewScanner(f)
-	for scanner.Scan() {
-		if publicKeyHeaderRE.MatchString(strings.TrimSpace(scanner.Text())) {
-			return true
-		}
-	}
-	return false
-}
-
-func hasOpenSSHPublicKeyMarker(path string) bool {
-	line, err := ReadFirstNonEmptyLine(path)
-	if err != nil {
-		return false
-	}
-	_, err = ParseOpenSSHPublicKeyLine(line)
-	return err == nil
+	return hasPublicKeyMarkerIn(f)
 }
 
 // IsDEREncoded checks if a file starts with the ASN.1 SEQUENCE tag (0x30).
