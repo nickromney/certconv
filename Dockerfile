@@ -15,7 +15,7 @@ RUN CGO_ENABLED=0 go build -trimpath \
     -ldflags "-w -s -X main.Version=${VERSION} -X main.BuildTime=$(date -u '+%Y-%m-%d_%H:%M:%S') -X main.GitCommit=${GIT_COMMIT}" \
     -o /certconv ./cmd/certconv
 
-FROM alpine:3.21
+FROM alpine:3.25
 
 RUN apk add --no-cache openssl ca-certificates
 
