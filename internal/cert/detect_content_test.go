@@ -54,10 +54,22 @@ func TestDetection_ByContent(t *testing.T) {
 		{".key holding a public key", "pub.key", publicPEM, FileTypePublicKey, FileTypePublicKey},
 		{".key that cannot be scanned", "odd.key", longLine, FileTypeKey, FileTypeKey},
 
+		{".key holding only a certificate", "cert.key", certPEM, FileTypeKey, FileTypeCert},
+		{".key holding a certificate and a public key", "cert.key", certPEM + publicPEM, FileTypePublicKey, FileTypeCert},
+		{".key holding an OpenSSH public key", "id.key", "ssh-ed25519 " + sshPayloadPadded + "\n", FileTypeKey, FileTypePublicKey},
+		{".key holding a public key, then an unscannable line", "odd.key", publicPEM + longLine, FileTypeKey, FileTypePublicKey},
+
+		// openssl does not accept an indented header; the bytes detector does.
+		{"indented key header", "server.pem", "  -----BEGIN PRIVATE KEY-----\n", FileTypeUnknown, FileTypeKey},
+		{"certificate, then indented key header", "server.pem", certPEM + "  -----BEGIN PRIVATE KEY-----\n", FileTypeCert, FileTypeCombined},
+		{"indented key header in a .key", "server.key", "  -----BEGIN PRIVATE KEY-----\n" + publicPEM, FileTypePublicKey, FileTypeKey},
+		{"certificate, then an unscannable line", "server.pem", certPEM + longLine, "", FileTypeCert},
+
 		// Only the bytes detector looks inside for DER and base64.
 		{"DER without an extension", "cert.bin", string(root.cert.Raw), FileTypeUnknown, FileTypeDER},
 		{"DER named .der", "cert.der", string(root.cert.Raw), FileTypeDER, FileTypeDER},
 		{"a .der that is not DER", "cert.der", "this is not a certificate!", FileTypeDER, FileTypeUnknown},
+		{"a .der that is PEM", "cert.der", certPEM, FileTypeDER, FileTypeCert},
 		{"base64, padded", "blob.txt", "aGVsbG8gd29ybGQ=\n", FileTypeUnknown, FileTypeBase64},
 		{"base64, unpadded", "blob.txt", "aGVsbG8gd29ybGQ", FileTypeUnknown, FileTypeBase64},
 		{"base64, wrapped and indented", "blob.txt", "  aGVsbG8g\r\n\td29ybGQ=\r\n", FileTypeUnknown, FileTypeBase64},

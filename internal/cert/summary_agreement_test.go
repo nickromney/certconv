@@ -1,0 +1,231 @@
+package cert
+
+import (
+	"context"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/base64"
+	"encoding/pem"
+	"errors"
+	"maps"
+	"math/big"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/nickromney/certconv/test/testutil"
+	pkcs12 "software.sslmate.com/src/go-pkcs12"
+)
+
+// A certificate on secp256k1, a curve openssl knows and crypto/x509 does not.
+const secp256k1Cert = `-----BEGIN CERTIFICATE-----
+MIIBSTCB8aADAgECAhQvGOyHhJi5za5UcvD6zSa0IKlE1TAKBggqhkjOPQQDAjAN
+MQswCQYDVQQDDAJrMTAeFw0yNjEyMjYyMjU4MTBaFw0yODAxMzAyMjU4MTBaMA0x
+CzAJBgNVBAMMAmsxMFYwEAYHKoZIzj0CAQYFK4EEAAoDQgAEtTJ5bO81rwT+DWeD
+0AF/PHasG4WOocH6OyqFsJd9mdAiUpWEQdclGpZsA4SaR7WWEuJPH/y9iXpY38Br
+rhAGCqMyMDAwHQYDVR0OBBYEFJnjirA9qLljjkVLP8CoxIRd9jwBMA8GA1UdEwEB
+/wQFMAMBAf8wCgYIKoZIzj0EAwIDRwAwRAIgPi5rI2C5tA6XjFmcNQ6qNamigWn7
+ogj9E+Pyru8Phv8CIDHM4B/1lHu+0IVKReYt4aUJJQpn/r1AmkPV5OMtF8O2
+-----END CERTIFICATE-----
+`
+
+// summaryInProcess is the answer certconv show gives before it tries openssl.
+func summaryInProcess(path string, data []byte, password string) (*CertSummary, error) {
+	s, err := SummaryFromBytesWithPassword(path, data, password)
+	if err != nil {
+		return nil, err
+	}
+	if s.FileType == FileTypeP7B {
+		return nil, errors.New("P7B is left to openssl")
+	}
+	for _, date := range []*string{&s.NotBefore, &s.NotAfter} {
+		if t, err := time.Parse(time.RFC3339, *date); err == nil {
+			*date = t.Format("Jan _2 15:04:05 2006 GMT")
+		}
+	}
+	return s, nil
+}
+
+func (e *Engine) summaryFromOpenSSL(ctx context.Context, path, password string) (*CertSummary, error) {
+	return e.Summary(ctx, path, password)
+}
+
+const noAnswer FileType = "no answer"
+
+// A summary can come from crypto/x509 or from openssl, and which one answers
+// depends on the file. This runs both over the same files. Where they differ
+// today the difference is written down, so a new one fails, and so does one
+// that goes away unnoticed.
+func TestSummary_InProcessAgreesWithOpenSSL(t *testing.T) {
+	ctx := context.Background()
+	eng := NewDefaultEngine()
+	dir := t.TempDir()
+
+	// openssl pads a serial number to whole bytes, so only the last of these
+	// may start with a zero digit.
+	root := issue(t, "root", nil, issueOptions{ca: true, tweak: func(c *x509.Certificate) { c.SerialNumber = big.NewInt(0x1001) }})
+	acme := issue(t, "Acme CA", nil, issueOptions{ca: true, tweak: func(c *x509.Certificate) {
+		c.SerialNumber = big.NewInt(0x1002)
+		c.Subject = pkix.Name{Country: []string{"GB"}, Organization: []string{"Acme, Ltd"}, CommonName: "Acme CA"}
+	}})
+	leaf := issue(t, "leaf", acme, issueOptions{tweak: func(c *x509.Certificate) {
+		c.SerialNumber = big.NewInt(0x1003)
+		c.Subject = pkix.Name{Country: []string{"GB"}, CommonName: "leaf", ExtraNames: []pkix.AttributeTypeAndValue{
+			{Type: []int{1, 2, 840, 113549, 1, 9, 1}, Value: "a@b.example"},
+		}}
+	}})
+	shortSerial := issue(t, "short serial", nil, issueOptions{tweak: func(c *x509.Certificate) { c.SerialNumber = big.NewInt(0xa) }})
+
+	pfx, err := pkcs12.Modern.Encode(root.key, root.cert, nil, "pw")
+	if err != nil {
+		t.Fatal(err)
+	}
+	spki, err := x509.MarshalPKIXPublicKey(&root.key.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	publicPEM := pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: spki})
+	k1, _ := pem.Decode([]byte(secp256k1Cert))
+	p7b, err := os.ReadFile(makeP7B(t, t.TempDir(), write(t, t.TempDir(), "root.pem", root.certPEM())))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sshPublic := []byte("ssh-ed25519 " + sshPayloadPadded + " me@host\n")
+
+	// The same names, in the opposite order and with different escaping.
+	acmeName := [2]string{`CN=Acme CA,O=Acme\, Ltd,C=GB`, `C=GB, O=Acme, Ltd, CN=Acme CA`}
+	leafName := [2]string{`CN=leaf,C=GB,1.2.840.113549.1.9.1=#0c0b6140622e6578616d706c65`, `C=GB, CN=leaf, emailAddress=a@b.example`}
+	leafDiffers := map[string][2]string{"Subject": leafName, "Issuer": acmeName}
+
+	type testCase struct {
+		name     string
+		data     []byte
+		password string
+		// What each side says the file is. The rest of the summary is only
+		// compared when they say the same.
+		inProcess, openssl FileType
+		// Fields that differ: the in-process value, then openssl's.
+		differ map[string][2]string
+	}
+	same := func(name string, data []byte, ft FileType) testCase {
+		return testCase{name: name, data: data, inProcess: ft, openssl: ft}
+	}
+	cases := []testCase{
+		same("root.pem", root.certPEM(), FileTypeCert),
+		same("root.crt", root.certPEM(), FileTypeCert),
+		same("root.der", root.cert.Raw, FileTypeDER),
+		same("combined.pem", slices.Concat(root.certPEM(), root.keyPEM(t)), FileTypeCombined),
+		same("combined.key", slices.Concat(root.keyPEM(t), root.certPEM()), FileTypeCombined),
+		same("crlf.pem", []byte(strings.ReplaceAll(string(root.certPEM()), "\n", "\r\n")), FileTypeCert),
+		same("ec.key", root.keyPEM(t), FileTypeKey),
+		same("rsa.key", []byte("-----BEGIN RSA PRIVATE KEY-----\nAAAA\n-----END RSA PRIVATE KEY-----\n"), FileTypeKey),
+		same("p8.pem", []byte("-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n"), FileTypeKey),
+		same("id.pub", sshPublic, FileTypePublicKey),
+		same("id.txt", sshPublic, FileTypePublicKey),
+		same("odd.pub", []byte("neither kind of public key\n"), FileTypePublicKey),
+		same("root.b64", []byte(base64.StdEncoding.EncodeToString(root.cert.Raw)), FileTypeBase64),
+		same("notes.txt", []byte("this is not a certificate!\n"), FileTypeUnknown),
+		{name: "root.pfx", data: pfx, password: "pw", inProcess: FileTypePFX, openssl: FileTypePFX},
+		{name: "wrong-password.pfx", data: pfx, password: "wrong", inProcess: noAnswer, openssl: noAnswer},
+
+		// Names, serial numbers and public keys are worded differently.
+		{name: "leaf.pem", data: leaf.certPEM(), inProcess: FileTypeCert, openssl: FileTypeCert, differ: leafDiffers},
+		{name: "leaf.der", data: leaf.cert.Raw, inProcess: FileTypeDER, openssl: FileTypeDER, differ: leafDiffers},
+		{name: "serial.pem", data: shortSerial.certPEM(), inProcess: FileTypeCert, openssl: FileTypeCert, differ: map[string][2]string{"Serial": {"A", "0A"}}},
+		{name: "public.pem", data: publicPEM, inProcess: FileTypePublicKey, openssl: FileTypePublicKey, differ: map[string][2]string{"PublicKeyAlgorithm": {"ECDSA P-256", "PEM"}}},
+		{name: "corrupt-public.pem", data: []byte("-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PUBLIC KEY-----\n"), inProcess: FileTypePublicKey, openssl: FileTypePublicKey, differ: map[string][2]string{"PublicKeyAlgorithm": {"", "PEM"}}},
+
+		// Only openssl can read these.
+		{name: "k1.pem", data: []byte(secp256k1Cert), inProcess: noAnswer, openssl: FileTypeCert},
+		{name: "k1.der", data: k1.Bytes, inProcess: FileTypeUnknown, openssl: FileTypeDER},
+		{name: "root.p7b", data: p7b, inProcess: noAnswer, openssl: FileTypeP7B},
+
+		// The name and the content disagree. In process the content wins; the
+		// openssl side starts from DetectType, which trusts .der and .key.
+		{name: "der.crt", data: root.cert.Raw, inProcess: FileTypeDER, openssl: FileTypeUnknown},
+		{name: "base64.txt", data: []byte("aGVsbG8gd29ybGQ=\n"), inProcess: FileTypeBase64, openssl: FileTypeUnknown},
+		{name: "pem.der", data: root.certPEM(), inProcess: FileTypeCert, openssl: noAnswer},
+		{name: "junk.der", data: []byte("this is not a certificate!"), inProcess: FileTypeUnknown, openssl: noAnswer},
+		{name: "cert.key", data: root.certPEM(), inProcess: FileTypeCert, openssl: FileTypeKey},
+		{name: "ssh.key", data: sshPublic, inProcess: FileTypePublicKey, openssl: FileTypeKey},
+		{name: "indented.pem", data: []byte("  -----BEGIN PRIVATE KEY-----\n"), inProcess: FileTypeKey, openssl: FileTypeUnknown},
+		{name: "long-line.pem", data: slices.Concat(root.certPEM(), []byte(strings.Repeat("!", 70_000))), inProcess: FileTypeCert, openssl: noAnswer},
+	}
+
+	fixtures := map[string][2]FileType{
+		"bad-cert-garbage.pem": {noAnswer, noAnswer},
+		"bad-der.bin":          {FileTypeUnknown, FileTypeUnknown},
+		"bad-empty.pem":        {FileTypeUnknown, FileTypeUnknown},
+		"bad-key-garbage.pem":  {FileTypeKey, FileTypeKey},
+		"bad-no-header.pem":    {FileTypeUnknown, FileTypeUnknown},
+		"bad.pfx":              {noAnswer, noAnswer},
+		"cert-as-pfx.pfx":      {noAnswer, noAnswer},
+	}
+	fixtureDir := filepath.Join(testutil.RepoRoot(t), "test", "fixtures")
+	if got, want := listDir(t, fixtureDir), slices.Sorted(maps.Keys(fixtures)); !slices.Equal(got, want) {
+		t.Errorf("test/fixtures holds %v; this test knows %v", got, want)
+	}
+	for name, want := range fixtures {
+		data, err := os.ReadFile(filepath.Join(fixtureDir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		cases = append(cases, testCase{name: name, data: data, inProcess: want[0], openssl: want[1]})
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			path := write(t, dir, tc.name, tc.data)
+			inProcess, inProcessErr := summaryInProcess(path, tc.data, tc.password)
+			openssl, opensslErr := eng.summaryFromOpenSSL(ctx, path, tc.password)
+
+			for _, side := range []struct {
+				label string
+				s     *CertSummary
+				err   error
+				want  FileType
+			}{{"in process", inProcess, inProcessErr, tc.inProcess}, {"openssl", openssl, opensslErr, tc.openssl}} {
+				if got := side.err == nil; got != (side.want != noAnswer) {
+					t.Fatalf("%s: got error %v, want %s", side.label, side.err, side.want)
+				}
+				if side.err == nil && (side.s.FileType != side.want || side.s.File != path) {
+					t.Fatalf("%s: got %q for %q, want %q", side.label, side.s.FileType, side.s.File, side.want)
+				}
+			}
+			if inProcessErr != nil || opensslErr != nil || tc.inProcess != tc.openssl {
+				return
+			}
+
+			a, b := comparedFields(inProcess), comparedFields(openssl)
+			for field := range a {
+				want, listed := tc.differ[field]
+				got := [2]string{a[field], b[field]}
+				switch {
+				case listed && got != want:
+					t.Errorf("%s: got %q, recorded as %q", field, got, want)
+				case !listed && got[0] != got[1]:
+					t.Errorf("%s: in process %q, openssl %q", field, got[0], got[1])
+				}
+			}
+		})
+	}
+}
+
+// comparedFields holds what a summary says that both sides work out for themselves.
+// openssl 3.1 and older put spaces around "=" in names.
+func comparedFields(s *CertSummary) map[string]string {
+	name := strings.NewReplacer(" = ", "=")
+	return map[string]string{
+		"Subject":            name.Replace(s.Subject),
+		"Issuer":             name.Replace(s.Issuer),
+		"NotBefore":          s.NotBefore,
+		"NotAfter":           s.NotAfter,
+		"Serial":             s.Serial,
+		"KeyType":            string(s.KeyType),
+		"PublicKeyAlgorithm": s.PublicKeyAlgorithm,
+		"PublicKeyComment":   s.PublicKeyComment,
+	}
+}
