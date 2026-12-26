@@ -124,25 +124,24 @@ func TestPFXExport_FailureIsReportedAndLeavesNothing(t *testing.T) {
 	ctx := context.Background()
 	p := newPKI(t)
 	for _, tc := range []struct {
-		label, stderr        string
-		wantToPFX, wantBytes string
+		label, stderr, want string
 	}{
-		{"openssl explains", " Error adding extra certs \n", "create PFX: exit status 1", "create PFX: Error adding extra certs"},
-		{"openssl says nothing", "", "create PFX: exit status 1", "create PFX: exit status 1"},
+		{"openssl explains", " Error adding extra certs \n", "create PFX: Error adding extra certs"},
+		{"openssl says nothing", "", "create PFX: exit status 1"},
 	} {
 		t.Run(tc.label, func(t *testing.T) {
 			exec := &exportRecorder{fail: true, stderr: tc.stderr}
 			dir := t.TempDir()
-			if err := NewEngine(exec).ToPFX(ctx, p.leafPath, p.keyPath, filepath.Join(dir, "out.pfx"), "", "", ""); err == nil || err.Error() != tc.wantToPFX {
-				t.Errorf("ToPFX: got %v, want %q", err, tc.wantToPFX)
+			if err := NewEngine(exec).ToPFX(ctx, p.leafPath, p.keyPath, filepath.Join(dir, "out.pfx"), "", "", ""); err == nil || err.Error() != tc.want {
+				t.Errorf("ToPFX: got %v, want %q", err, tc.want)
 			}
 			if got := listDir(t, dir); len(got) != 0 {
 				t.Errorf("ToPFX left %v", got)
 			}
 
 			_, err := NewEngine(exec).PFXBytes(ctx, p.leafPath, p.keyPath, "", "")
-			if err == nil || err.Error() != tc.wantBytes {
-				t.Errorf("PFXBytes: got %v, want %q", err, tc.wantBytes)
+			if err == nil || err.Error() != tc.want {
+				t.Errorf("PFXBytes: got %v, want %q", err, tc.want)
 			}
 			if tc.stderr == "" && !errors.Is(err, errExit) {
 				t.Errorf("PFXBytes: %v does not wrap the exit error", err)

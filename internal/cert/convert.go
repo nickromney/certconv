@@ -25,46 +25,44 @@ func (e *Engine) ToPFX(ctx context.Context, certPath, keyPath, outputPath, passw
 		return err
 	}
 
-	// Check key matches cert
+	tmp, err := e.exportPFX(ctx, certPath, keyPath, outputPath, password, caPath, keyPassword)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(tmp) }()
+	return commitTempFile(tmp, outputPath, 0o600)
+}
+
+// exportPFX checks that the key belongs to the certificate and builds a PFX
+// from the two, with any CA certificates, in a new temp file beside dest. It
+// never writes to dest. The caller removes the returned file; on an error
+// there is none.
+func (e *Engine) exportPFX(ctx context.Context, certPath, keyPath, dest, password, caPath, keyPassword string) (string, error) {
 	m, err := e.MatchKeyToCert(ctx, certPath, keyPath, keyPassword)
 	if err != nil {
-		return fmt.Errorf("match check: %w", err)
+		return "", fmt.Errorf("match check: %w", err)
 	}
 	if !m.Match {
-		return fmt.Errorf("private key does NOT match certificate")
+		return "", fmt.Errorf("private key does NOT match certificate")
 	}
 
-	args := []string{
-		"pkcs12",
-		"-export",
-		"-out", outputPath,
-		"-inkey", keyPath,
-		"-in", certPath,
+	tmp, err := newTempPath(dest)
+	if err != nil {
+		return "", fmt.Errorf("create PFX temp file: %w", err)
 	}
-	extra := []ExtraFile{{Data: []byte(keyPassword)}, {Data: []byte(password)}}
-	args = append(args, "-passin", fdArg(0))
+
+	args := []string{"pkcs12", "-export", "-out", tmp, "-inkey", keyPath, "-in", certPath, "-passin", fdArg(0)}
 	if caPath != "" {
 		args = append(args, "-certfile", caPath)
 	}
 	args = append(args, "-passout", fdArg(1))
+	secrets := []ExtraFile{{Data: []byte(keyPassword)}, {Data: []byte(password)}}
 
-	tmp, err := newTempPath(outputPath)
-	if err != nil {
-		return fmt.Errorf("create PFX temp file: %w", err)
+	if _, stderr, err := e.runPKCS12WithExtraFiles(ctx, secrets, args...); err != nil {
+		_ = os.Remove(tmp)
+		return "", fmt.Errorf("create PFX: %w", pfxReadError(err, stderr))
 	}
-	defer func() { _ = os.Remove(tmp) }()
-
-	// Write to temp path to guarantee we never overwrite existing outputs.
-	args[3] = tmp // "-out", tmp
-
-	_, _, err = e.runPKCS12WithExtraFiles(ctx, extra, args...)
-	if err != nil {
-		return fmt.Errorf("create PFX: %w", err)
-	}
-	if err := commitTempFile(tmp, outputPath, 0o600); err != nil {
-		return err
-	}
-	return nil
+	return tmp, nil
 }
 
 // FromPFX extracts cert, key, and optionally CA certs from a PFX file.

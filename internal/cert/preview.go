@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 )
 
 // CertDER returns the DER bytes for a PEM certificate (or combined PEM containing a cert).
@@ -44,36 +45,14 @@ func (e *Engine) PFXBytes(ctx context.Context, certPath, keyPath, password, caPa
 		return nil, err
 	}
 
-	// Check key matches cert.
-	m, err := e.MatchKeyToCert(ctx, certPath, keyPath, "")
+	// An encrypted key fails here: the preview has nowhere to ask for its password.
+	tmp, err := e.exportPFX(ctx, certPath, keyPath, filepath.Join(os.TempDir(), "preview.pfx"), password, caPath, "")
 	if err != nil {
-		return nil, fmt.Errorf("match check: %w", err)
+		return nil, err
 	}
-	if !m.Match {
-		return nil, fmt.Errorf("private key does NOT match certificate")
-	}
+	defer func() { _ = os.Remove(tmp) }()
 
-	tmp, err := os.CreateTemp("", "certconv-preview-*.pfx")
-	if err != nil {
-		return nil, fmt.Errorf("create temp PFX: %w", err)
-	}
-	tmpPath := tmp.Name()
-	_ = tmp.Close()
-	defer func() { _ = os.Remove(tmpPath) }()
-
-	extra := []ExtraFile{{Data: []byte("")}, {Data: []byte(password)}}
-	args := []string{"pkcs12", "-export", "-out", tmpPath, "-inkey", keyPath, "-in", certPath, "-passin", fdArg(0)}
-	if caPath != "" {
-		args = append(args, "-certfile", caPath)
-	}
-	args = append(args, "-passout", fdArg(1))
-
-	_, stderr, err := e.runPKCS12WithExtraFiles(ctx, extra, args...)
-	if err != nil {
-		return nil, fmt.Errorf("create PFX: %w", pfxReadError(err, stderr))
-	}
-
-	b, err := os.ReadFile(tmpPath)
+	b, err := os.ReadFile(tmp)
 	if err != nil {
 		return nil, fmt.Errorf("read temp PFX: %w", err)
 	}
