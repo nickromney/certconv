@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -552,6 +553,33 @@ func TestP7B(t *testing.T) {
 			t.Errorf("file %d is not exactly certificate %q", i, wantCert.Subject.CommonName)
 		}
 	}
+
+	t.Run("DER holds the same certificates as PEM", func(t *testing.T) {
+		der := filepath.Join(t.TempDir(), "bundle.p7b")
+		if out, err := exec.Command("openssl", "pkcs7", "-in", p7b, "-outform", "DER", "-out", der).CombinedOutput(); err != nil {
+			t.Fatalf("openssl pkcs7: %v\n%s", err, out)
+		}
+		fromDER, err := eng.FromP7B(ctx, der, filepath.Join(t.TempDir(), "out"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(fromDER.CertFiles) != len(res.CertFiles) {
+			t.Fatalf("got %v", fromDER.CertFiles)
+		}
+		for i := range res.CertFiles {
+			got, _ := os.ReadFile(fromDER.CertFiles[i])
+			want, _ := os.ReadFile(res.CertFiles[i])
+			if string(got) != string(want) {
+				t.Errorf("certificate %d differs from the PEM bundle's", i)
+			}
+		}
+		if s, err := eng.Summary(ctx, der, ""); err != nil || !strings.Contains(s.Subject, "leaf.example") {
+			t.Errorf("summary: got %+v, %v", s, err)
+		}
+		if d, err := eng.Details(ctx, der, ""); err != nil || !strings.Contains(d.RawText, "leaf.example") {
+			t.Errorf("details: %v", err)
+		}
+	})
 
 	t.Run("failures say what openssl said", func(t *testing.T) {
 		notP7B := write(t, t.TempDir(), "x.p7b", []byte("not a p7b"))

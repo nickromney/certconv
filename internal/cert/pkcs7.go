@@ -17,7 +17,13 @@ type FromP7BResult struct {
 
 // p7bCertsPEM returns the certificates in a P7B file as PEM.
 func (e *Engine) p7bCertsPEM(ctx context.Context, path string) ([]byte, error) {
-	stdout, stderr, err := e.exec.Run(ctx, "pkcs7", "-print_certs", "-in", path)
+	args := []string{"pkcs7", "-print_certs", "-in", path}
+	// openssl pkcs7 assumes PEM. A file that cannot be read is left for openssl
+	// to report.
+	if isDER, err := IsDEREncoded(path); err == nil && isDER {
+		args = append(args, "-inform", "DER")
+	}
+	stdout, stderr, err := e.exec.Run(ctx, args...)
 	if err != nil {
 		return nil, fmt.Errorf("read p7b: %w", preferStderr(err, stderr))
 	}
