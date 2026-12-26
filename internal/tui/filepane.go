@@ -8,6 +8,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/nickromney/certconv/internal/cert"
 )
 
 // fileEntry represents a single file/directory in the listing.
@@ -27,19 +28,6 @@ type filePane struct {
 	height   int
 	offset   int // scroll offset
 	selected string
-}
-
-var certFileExtensions = map[string]bool{
-	".pem": true,
-	".der": true,
-	".pfx": true,
-	".p12": true,
-	".cer": true,
-	".crt": true,
-	".key": true,
-	".pub": true,
-	".p7b": true,
-	".p7c": true,
 }
 
 func newFilePane(startDir string, showAll ...bool) filePane {
@@ -86,7 +74,7 @@ func (fp *filePane) loadDir() {
 		if e.IsDir() {
 			dirs = append(dirs, fileEntry{name: e.Name() + "/", path: path, isDir: true})
 		} else {
-			if !fp.showAll && !isCertLikeFile(e.Name()) {
+			if !fp.showAll && !cert.IsCertLikeName(e.Name()) {
 				continue
 			}
 			files = append(files, fileEntry{name: e.Name(), path: path, isDir: false})
@@ -98,11 +86,6 @@ func (fp *filePane) loadDir() {
 
 	fp.entries = append(fp.entries, dirs...)
 	fp.entries = append(fp.entries, files...)
-}
-
-func isCertLikeFile(name string) bool {
-	ext := strings.ToLower(filepath.Ext(name))
-	return certFileExtensions[ext]
 }
 
 func (fp *filePane) ToggleShowAll() bool {

@@ -9,26 +9,13 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/nickromney/certconv/internal/cert"
 )
 
 type pickerEntry struct {
 	name  string
 	path  string
 	isDir bool
-}
-
-var pickerFileExtensions = map[string]bool{
-	".pem": true,
-	".der": true,
-	".pfx": true,
-	".p12": true,
-	".cer": true,
-	".crt": true,
-	".key": true,
-	".pub": true,
-	".b64": true,
-	".p7b": true,
-	".p7c": true,
 }
 
 // fzfPanel is an in-app floating picker with basic fzf-like filtering.
@@ -404,7 +391,7 @@ func listPickerEntries(root string) ([]pickerEntry, error) {
 			}
 			continue
 		}
-		if pickerFileExtensions[strings.ToLower(filepath.Ext(name))] {
+		if cert.IsCertLikeName(name) {
 			files = append(files, pickerEntry{name: name, path: path, isDir: false})
 		}
 	}
@@ -430,7 +417,7 @@ func certFilesInDir(dir, prefix string) ([]pickerEntry, error) {
 			continue
 		}
 		name := e.Name()
-		if pickerFileExtensions[strings.ToLower(filepath.Ext(name))] {
+		if cert.IsCertLikeName(name) {
 			out = append(out, pickerEntry{
 				name:  prefix + name,
 				path:  filepath.Join(dir, name),

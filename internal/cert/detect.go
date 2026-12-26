@@ -11,22 +11,48 @@ import (
 var keyHeaderRE = regexp.MustCompile(`^-----BEGIN (RSA |EC |ENCRYPTED )?PRIVATE KEY-----$`)
 var publicKeyHeaderRE = regexp.MustCompile(`^-----BEGIN (RSA )?PUBLIC KEY-----$`)
 
+// typeByExtension holds the extensions that settle a file's type on their own.
+var typeByExtension = map[string]FileType{
+	".pfx":    FileTypePFX,
+	".p12":    FileTypePFX,
+	".pub":    FileTypePublicKey, // common for OpenSSH public keys
+	".b64":    FileTypeBase64,
+	".base64": FileTypeBase64,
+	".p7b":    FileTypeP7B,
+	".p7c":    FileTypeP7B,
+}
+
+// contentExtensions holds the other extensions certificates and keys usually
+// have. What such a file is depends on what is in it.
+var contentExtensions = map[string]bool{
+	".pem": true,
+	".crt": true,
+	".cer": true,
+	".key": true,
+	".der": true,
+}
+
+// IsCertLikeName reports whether a file's extension is one that certificates
+// and keys usually have, so that a file list should show it. The file is not
+// read.
+func IsCertLikeName(name string) bool {
+	ext := extension(name)
+	_, settled := typeByExtension[ext]
+	return settled || contentExtensions[ext]
+}
+
+func extension(name string) string {
+	return strings.ToLower(filepath.Ext(name))
+}
+
 // DetectType determines the FileType of a file by extension and content inspection.
 func DetectType(path string) (FileType, error) {
-	ext := strings.ToLower(filepath.Ext(path))
-
-	switch ext {
-	case ".pfx", ".p12":
-		return FileTypePFX, nil
-	case ".pub":
-		// Common for OpenSSH public keys.
-		return FileTypePublicKey, nil
-	case ".der":
+	ext := extension(path)
+	if ft, ok := typeByExtension[ext]; ok {
+		return ft, nil
+	}
+	if ext == ".der" {
 		return FileTypeDER, nil
-	case ".b64", ".base64":
-		return FileTypeBase64, nil
-	case ".p7b", ".p7c":
-		return FileTypeP7B, nil
 	}
 
 	// For .key extension, check content first; if it has cert markers too, it's combined

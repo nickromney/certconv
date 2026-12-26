@@ -166,11 +166,15 @@ that calls openssl checks stderr before falling back to the generic error.
 `detect.go` uses a two-pass strategy:
 
 1. **Extension dispatch** for unambiguous types: `.pfx`/`.p12`, `.pub`,
-   `.der`, `.b64`/`.base64`.
+   `.der`, `.b64`/`.base64`, `.p7b`/`.p7c`.
 2. **Content scanning** for everything else: scans for PEM markers
    (`BEGIN CERTIFICATE`, `BEGIN ... PRIVATE KEY`). Files with both are
    `FileTypeCombined`. `.key` files get special treatment -- checked for
    content first, defaulting to `FileTypeKey` on read error.
+
+The same extensions, with those whose content decides (`.pem`, `.crt`, `.cer`,
+`.key`), are the ones `IsCertLikeName` accepts. The CLI directory listing, the
+TUI file pane and the picker all ask it which files to show.
 
 DER detection (`IsDEREncoded`) checks the first byte for the ASN.1 SEQUENCE
 tag (`0x30`). This is a heuristic, not a full parse, but it's sufficient for

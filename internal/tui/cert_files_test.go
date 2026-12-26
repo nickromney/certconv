@@ -31,7 +31,7 @@ func TestFileLists_ShowCertLikeFiles(t *testing.T) {
 			pane = append(pane, e.name)
 		}
 	}
-	want := []string{"B.PEM", "a.cer", "a.crt", "a.der", "a.key", "a.p12", "a.p7b", "a.p7c", "a.pem", "a.pfx", "a.pub"}
+	want := []string{"B.PEM", "a.b64", "a.base64", "a.cer", "a.crt", "a.der", "a.key", "a.p12", "a.p7b", "a.p7c", "a.pem", "a.pfx", "a.pub"}
 	if !slices.Equal(pane, want) {
 		t.Errorf("file pane: got  %v\nwant %v", pane, want)
 	}
@@ -46,7 +46,7 @@ func TestFileLists_ShowCertLikeFiles(t *testing.T) {
 			picker = append(picker, e.name)
 		}
 	}
-	want = []string{".hidden.pem", "B.PEM", "a.b64", "a.cer", "a.crt", "a.der", "a.key", "a.p12", "a.p7b", "a.p7c", "a.pem", "a.pfx", "a.pub", "sub/c.b64", "sub/c.pem"}
+	want = []string{".hidden.pem", "B.PEM", "a.b64", "a.base64", "a.cer", "a.crt", "a.der", "a.key", "a.p12", "a.p7b", "a.p7c", "a.pem", "a.pfx", "a.pub", "sub/c.b64", "sub/c.pem"}
 	if !slices.Equal(picker, want) {
 		t.Errorf("picker: got  %v\nwant %v", picker, want)
 	}

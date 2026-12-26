@@ -103,6 +103,19 @@ func TestDetection_ExtensionDecidesWithoutReadingTheFile(t *testing.T) {
 	}
 }
 
+func TestIsCertLikeName(t *testing.T) {
+	for name, want := range map[string]bool{
+		"a.pem": true, "a.crt": true, "a.cer": true, "a.key": true, "a.der": true,
+		"a.pfx": true, "a.p12": true, "a.pub": true, "a.p7b": true, "a.p7c": true,
+		"a.b64": true, "a.base64": true, "dir/A.PEM": true,
+		"pem": false, "a.pem.bak": false, "a.txt": false, "a.": false, "": false,
+	} {
+		if got := IsCertLikeName(name); got != want {
+			t.Errorf("%q: got %v, want %v", name, got, want)
+		}
+	}
+}
+
 func TestReadFirstNonEmptyLine(t *testing.T) {
 	dir := t.TempDir()
 	for _, tc := range []struct {

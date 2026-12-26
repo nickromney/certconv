@@ -12,7 +12,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"path/filepath"
 	"strings"
 	"time"
 	"unicode"
@@ -23,17 +22,9 @@ import (
 // DetectTypeFromNameAndBytes determines the file type from a filename hint and
 // in-memory contents. It is the byte-slice counterpart to DetectType.
 func DetectTypeFromNameAndBytes(name string, data []byte) FileType {
-	ext := strings.ToLower(filepath.Ext(name))
-
-	switch ext {
-	case ".pfx", ".p12":
-		return FileTypePFX
-	case ".pub":
-		return FileTypePublicKey
-	case ".b64", ".base64":
-		return FileTypeBase64
-	case ".p7b", ".p7c":
-		return FileTypeP7B
+	ext := extension(name)
+	if ft, ok := typeByExtension[ext]; ok {
+		return ft
 	}
 
 	hasCert, hasKey := scanPEMMarkersBytes(data)

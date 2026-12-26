@@ -25,7 +25,7 @@ func TestDirectoryListing_ShowsCertLikeFiles(t *testing.T) {
 	for _, e := range entries {
 		got = append(got, e.name)
 	}
-	want := []string{"B.PEM", "a.cer", "a.crt", "a.der", "a.key", "a.p12", "a.p7b", "a.p7c", "a.pem", "a.pfx", "a.pub"}
+	want := []string{"B.PEM", "a.b64", "a.base64", "a.cer", "a.crt", "a.der", "a.key", "a.p12", "a.p7b", "a.p7c", "a.pem", "a.pfx", "a.pub"}
 	if !slices.Equal(got, want) {
 		t.Errorf("got  %v\nwant %v", got, want)
 	}
