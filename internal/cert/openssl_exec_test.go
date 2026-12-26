@@ -1,6 +1,7 @@
 package cert
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // fakeOpenSSL puts a script named openssl first on PATH. It records its
@@ -122,6 +124,39 @@ func TestOSExecutor_HandsSecretsToTheChildOnDescriptorsOnly(t *testing.T) {
 			t.Errorf("got %q, %q, %v", stdout, stderr, err)
 		}
 	})
+}
+
+// A secret larger than a pipe's buffer must neither block the caller nor be
+// cut short, whether or not openssl reads it.
+func TestOSExecutor_ASecretLargerThanThePipeBufferDoesNotHang(t *testing.T) {
+	big := bytes.Repeat([]byte("x"), 1<<20)
+	for label, reads := range map[string]string{"openssl reads it": "1", "openssl ignores it": ""} {
+		t.Run(label, func(t *testing.T) {
+			record := fakeOpenSSL(t)
+			t.Setenv("FAKE_READ_FDS", reads)
+			done := make(chan error, 1)
+			go func() {
+				_, _, err := (&OSExecutor{}).RunWithExtraFiles(context.Background(), []ExtraFile{{Data: big}, {Data: big}}, "pkcs12")
+				done <- err
+			}()
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Fatal(err)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("still blocked after 10s")
+			}
+			if reads == "" {
+				return
+			}
+			for _, name := range []string{"fd3", "fd4"} {
+				if got, _ := recorded(t, record, name); got != string(big)+"\n" {
+					t.Errorf("%s: child read %d bytes, want %d", name, len(got), len(big)+1)
+				}
+			}
+		})
+	}
 }
 
 // docs/INTERNALS.md: the Windows fallback "writes each secret to a temp file

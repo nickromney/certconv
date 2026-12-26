@@ -48,7 +48,8 @@ in-flight loads when the user scrolls past a file.
 Passwords are never passed via CLI arguments. On Unix, the pattern is:
 
 1. Create an `os.Pipe()` per secret.
-2. Write the password bytes to the write end, then close it.
+2. In a goroutine, write the password bytes to the write end, then close it
+   (a password larger than the pipe buffer blocks until openssl reads it).
 3. Pass the read end as an `ExtraFile` on `exec.Cmd` (mapped to fd 3, 4, ...).
 4. Tell openssl to read from that fd: `-passin fd:3`, `-passout fd:4`.
 

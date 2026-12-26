@@ -11,7 +11,7 @@ import (
 )
 
 type ExtraFile struct {
-	// Data is written to the file descriptor before launching openssl. A trailing
+	// Data is written to the file descriptor while openssl runs. A trailing
 	// newline is added if missing, to match typical passphrase file semantics.
 	Data []byte
 }
@@ -69,9 +69,14 @@ func (o *OSExecutor) RunWithExtraFiles(ctx context.Context, files []ExtraFile, a
 		}
 		toClose = append(toClose, r)
 
-		// Write then close the write end so openssl sees EOF.
-		_, _ = w.Write(withTrailingNewline(ef.Data))
-		_ = w.Close()
+		// Write then close the write end so openssl sees EOF. A secret larger
+		// than the pipe's buffer blocks until openssl reads it, so this cannot
+		// happen before openssl starts. If openssl never reads it, closing the
+		// read end on return ends the write.
+		go func() {
+			_, _ = w.Write(withTrailingNewline(ef.Data))
+			_ = w.Close()
+		}()
 
 		cmd.ExtraFiles = append(cmd.ExtraFiles, r)
 	}
