@@ -1273,10 +1273,16 @@ func TestFromPFX_FilesAreWhatOpenSSLWrites(t *testing.T) {
 	if err := NewDefaultEngine().ToPFX(ctx, p.leafPath, p.keyPath, modern, "pw", p.rootPath, ""); err != nil {
 		t.Fatal(err)
 	}
+	// RC2 is only in OpenSSL 3's legacy provider, so this one needs -legacy.
+	legacyData, err := pkcs12.LegacyRC2.Encode(p.leaf.key, p.leaf.cert, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyPFX := write(t, p.dir, "legacy.pfx", legacyData)
 
 	for _, tc := range []struct{ label, pfx, password string }{
 		{"with a CA certificate", modern, "pw"},
-		{"legacy ciphers, no CA", filepath.Join("..", "..", "certs", "example.pfx"), ""},
+		{"legacy ciphers, no CA", legacyPFX, ""},
 	} {
 		t.Run(tc.label, func(t *testing.T) {
 			secret := []ExtraFile{{Data: []byte(tc.password)}}
