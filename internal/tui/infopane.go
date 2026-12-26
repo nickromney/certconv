@@ -72,7 +72,7 @@ func (ip *infoPane) SetError(err string) {
 	ip.loading = false
 	ip.errText = err
 	ip.inlineErrText = ""
-	ip.viewport.SetContent(errorStyle.Render(err))
+	ip.viewport.SetContent(errorStyle.Render(displaySafe(err)))
 	ip.viewport.GotoTop()
 }
 
@@ -206,7 +206,7 @@ func (ip *infoPane) renderSummary() string {
 			return "Loading..."
 		}
 		if ip.errText != "" {
-			return ip.errText
+			return displaySafe(ip.errText)
 		}
 		return "No data"
 	}
@@ -224,7 +224,7 @@ func (ip *infoPane) renderSummary() string {
 		}
 		label := fmt.Sprintf("%-*s", colW, kv.key+":")
 		k := infoKeyStyle.Render(label)
-		v := infoValueStyle.Render("  " + kv.value)
+		v := infoValueStyle.Render("  " + displaySafe(kv.value))
 		line := k + v
 		if note := notes[kv.key]; note.Text != "" {
 			line += "  " + renderValidityNote(note)
@@ -234,12 +234,12 @@ func (ip *infoPane) renderSummary() string {
 
 	if strings.TrimSpace(ip.autoKeyStatus) != "" {
 		lines = append(lines, "")
-		lines = append(lines, infoValueStyle.Render(ip.autoKeyStatus))
+		lines = append(lines, infoValueStyle.Render(displaySafe(ip.autoKeyStatus)))
 	}
 
 	if strings.TrimSpace(ip.inlineErrText) != "" {
 		lines = append(lines, "")
-		lines = append(lines, errorStyle.Render(ip.inlineErrText))
+		lines = append(lines, errorStyle.Render(displaySafe(ip.inlineErrText)))
 	}
 
 	lines = append(lines, "")

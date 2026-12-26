@@ -444,7 +444,7 @@ func (cp *contentPane) refreshViewport(resetScroll bool) {
 func (cp *contentPane) viewText() string {
 	switch cp.mode {
 	case contentPaneModeContent:
-		return cp.contentText
+		return displaySafe(cp.contentText)
 	case contentPaneModeDetails:
 		return cp.detailsViewText(cp.detailsText)
 	case contentPaneModeDetailsNoBag:
@@ -477,11 +477,11 @@ func (cp *contentPane) viewText() string {
 func derivedView(text, errText string, format func(string) string) string {
 	switch {
 	case strings.TrimSpace(errText) != "":
-		return errorStyle.Render(errText)
+		return errorStyle.Render(displaySafe(errText))
 	case strings.TrimSpace(text) == "":
 		return lipgloss.NewStyle().Foreground(paneDimColor).Render("Not generated. Cycle views to generate.")
 	case format == nil:
-		return text
+		return displaySafe(text)
 	default:
 		return format(text)
 	}
@@ -489,14 +489,14 @@ func derivedView(text, errText string, format func(string) string) string {
 
 func (cp *contentPane) oneLineView(text string) string {
 	if !cp.oneLineAlreadySingleLine {
-		return text
+		return displaySafe(text)
 	}
 	// If the file is already one line, show a wrapped view for readability.
 	// Copy still uses the exact single-line string.
 	note := lipgloss.NewStyle().Foreground(paneDimColor).Render(
 		"Already single-line; wrapped to " + strconv.Itoa(cp.oneLineWrapWidth) + " columns for display. Copy keeps the single line.",
 	)
-	return wrapFixed(text, cp.oneLineWrapWidth) + "\n\n" + note
+	return displaySafe(wrapFixed(text, cp.oneLineWrapWidth)) + "\n\n" + note
 }
 
 func (cp *contentPane) wrappedBase64View(s string, note string) string {
@@ -517,16 +517,17 @@ func (cp *contentPane) detailsViewText(details string) string {
 		return lipgloss.NewStyle().Foreground(paneDimColor).Render("No details loaded. Cycle views to load details.")
 	}
 
-	text := details
+	text := displaySafe(details)
+	lastAction := displaySafe(cp.lastActionText)
 	if strings.TrimSpace(cp.lastActionText) == "" {
 		return text
 	}
 
 	sep := "\n\n" + lipgloss.NewStyle().Foreground(paneDimColor).Render("Last action:") + "\n"
 	if cp.lastActionIsErr {
-		return text + sep + errorStyle.Render(cp.lastActionText)
+		return text + sep + errorStyle.Render(lastAction)
 	}
-	return text + sep + cp.lastActionText
+	return text + sep + lastAction
 }
 
 func wrapFixed(s string, width int) string {
