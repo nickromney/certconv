@@ -204,11 +204,11 @@ func normalizePEMPayload(s string) string {
 
 // ValidatePEMCert checks that a file is a valid PEM certificate.
 func ValidatePEMCert(path string) error {
-	hasCert, _, err := scanPEMMarkers(path)
+	found, err := scanFileMarkers(path)
 	if err != nil {
 		return err
 	}
-	if !hasCert {
+	if !found.cert {
 		return fmt.Errorf("not a PEM certificate: %s (expected: -----BEGIN CERTIFICATE-----)", path)
 	}
 	return nil

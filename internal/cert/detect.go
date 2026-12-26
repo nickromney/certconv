@@ -2,6 +2,9 @@ package cert
 
 import (
 	"bufio"
+	"bytes"
+	"crypto/x509"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -45,7 +48,14 @@ func extension(name string) string {
 	return strings.ToLower(filepath.Ext(name))
 }
 
-// DetectType determines the FileType of a file by extension and content inspection.
+// The two detectors below read a file's markers the same way and differ in how
+// far they trust its name. TestDetection_ByContent lists every case where they
+// give different answers.
+
+// DetectType determines the type of the file at path, for running a command on
+// it. It trusts the name: a .der file is DER, unread, and a .key file is a key
+// unless its PEM markers say it is a public key or also holds a certificate.
+// Content without PEM markers is unknown.
 func DetectType(path string) (FileType, error) {
 	ext := extension(path)
 	if ft, ok := typeByExtension[ext]; ok {
@@ -55,68 +65,115 @@ func DetectType(path string) (FileType, error) {
 		return FileTypeDER, nil
 	}
 
-	// For .key extension, check content first; if it has cert markers too, it's combined
+	found, err := scanFileMarkers(path)
 	if ext == ".key" {
-		hasCert, hasKey, err := scanPEMMarkers(path)
-		if err != nil {
-			return FileTypeKey, nil // default to key for .key extension
-		}
-		if hasCert && hasKey {
+		switch {
+		case err != nil:
+			return FileTypeKey, nil
+		case found.cert && found.key:
 			return FileTypeCombined, nil
-		}
-		if !hasKey && hasPublicKeyMarker(path) {
+		case !found.key && found.publicKey:
 			return FileTypePublicKey, nil
+		default:
+			return FileTypeKey, nil
 		}
-		return FileTypeKey, nil
 	}
-
-	// Check file content for PEM markers
-	hasCert, hasKey, err := scanPEMMarkers(path)
 	if err != nil {
 		return FileTypeUnknown, err
 	}
-
-	if hasCert && hasKey {
-		return FileTypeCombined, nil
-	}
-	if hasCert {
-		return FileTypeCert, nil
-	}
-	if hasKey {
-		return FileTypeKey, nil
-	}
-	if hasPublicKeyMarker(path) {
-		return FileTypePublicKey, nil
+	if ft := found.fileType(); ft != FileTypeUnknown {
+		return ft, nil
 	}
 	if isOpenSSHPublicKeyLine(ReadFirstNonEmptyLine(path)) {
 		return FileTypePublicKey, nil
 	}
-
 	return FileTypeUnknown, nil
 }
 
-// scanPEMMarkers scans a file for BEGIN CERTIFICATE and BEGIN PRIVATE KEY markers.
-func scanPEMMarkers(path string) (hasCert, hasKey bool, err error) {
+// DetectTypeFromNameAndBytes determines the type of a file from its contents,
+// for describing it. It looks further than DetectType, for a bare DER
+// certificate and for Base64, and uses a .key name only as a last resort. The
+// name .der tells it nothing.
+func DetectTypeFromNameAndBytes(name string, data []byte) FileType {
+	ext := extension(name)
+	if ft, ok := typeByExtension[ext]; ok {
+		return ft
+	}
+
+	// Markers found before a line too long to scan still count.
+	found, _ := scanMarkers(bytes.NewReader(data))
+	found.key = found.key || found.indentedKey
+	if ft := found.fileType(); ft != FileTypeUnknown {
+		return ft
+	}
+	if isOpenSSHPublicKeyLine(ReadFirstNonEmptyLineBytes(data)) {
+		return FileTypePublicKey
+	}
+	if ext == ".key" {
+		return FileTypeKey
+	}
+	if _, err := x509.ParseCertificate(data); err == nil {
+		return FileTypeDER
+	}
+	if looksLikeBase64Bytes(data) {
+		return FileTypeBase64
+	}
+	return FileTypeUnknown
+}
+
+// pemMarkers records which PEM headers a file holds.
+type pemMarkers struct {
+	cert, key, publicKey bool
+	indentedKey          bool // a private key header openssl would not accept
+}
+
+func (m pemMarkers) fileType() FileType {
+	switch {
+	case m.cert && m.key:
+		return FileTypeCombined
+	case m.cert:
+		return FileTypeCert
+	case m.key:
+		return FileTypeKey
+	case m.publicKey:
+		return FileTypePublicKey
+	default:
+		return FileTypeUnknown
+	}
+}
+
+func scanFileMarkers(path string) (pemMarkers, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return false, false, err
+		return pemMarkers{}, err
 	}
 	defer func() { _ = f.Close() }()
+	return scanMarkers(f)
+}
 
-	scanner := bufio.NewScanner(f)
+// scanMarkers stops once it has seen a certificate and a private key: nothing
+// after them changes the answer. On an error it returns what it had found.
+func scanMarkers(r io.Reader) (pemMarkers, error) {
+	var found pemMarkers
+	scanner := bufio.NewScanner(r)
 	for scanner.Scan() {
 		line := scanner.Text()
-		if strings.Contains(line, "BEGIN CERTIFICATE") {
-			hasCert = true
+		trimmed := strings.TrimSpace(line)
+		switch {
+		case strings.Contains(line, "BEGIN CERTIFICATE"):
+			found.cert = true
+		case keyHeaderRE.MatchString(line):
+			found.key = true
+		case keyHeaderRE.MatchString(trimmed):
+			found.indentedKey = true
+		case publicKeyHeaderRE.MatchString(trimmed):
+			found.publicKey = true
 		}
-		if keyHeaderRE.MatchString(line) {
-			hasKey = true
-		}
-		if hasCert && hasKey {
-			break
+		if found.cert && found.key {
+			return found, nil
 		}
 	}
-	return hasCert, hasKey, scanner.Err()
+	return found, scanner.Err()
 }
 
 func hasPublicKeyMarker(path string) bool {

@@ -29,12 +29,9 @@ func runAutoPathAction(cmd *cobra.Command, engine *cert.Engine, path string) err
 		return printDirectoryDiscoverability(path)
 	}
 
-	s, err := fastSummary(path, "")
-	if err != nil || s == nil {
-		s, err = engine.Summary(context.Background(), path, "")
-		if err != nil {
-			return err
-		}
+	s, err := engine.Summary(context.Background(), path, "")
+	if err != nil {
+		return err
 	}
 	printSummaryHuman(s)
 	return nil

@@ -43,11 +43,11 @@ func (m Model) loadFileContent(path string) tea.Cmd {
 	}
 }
 
-// loadCertSummary runs Engine.Summary and returns a CertSummaryMsg.
+// loadCertSummary summarises the file for the info pane.
 func (m Model) loadCertSummary(path string) tea.Cmd {
 	return func() tea.Msg {
 		pw := m.pfxPassword(path)
-		s, err := m.engine.Summary(m.ctx(), path, pw)
+		s, err := m.engine.SummaryTrustingName(m.ctx(), path, pw)
 		return CertSummaryMsg{Path: path, Summary: s, Err: err}
 	}
 }

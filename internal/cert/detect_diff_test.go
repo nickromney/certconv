@@ -14,15 +14,17 @@ import (
 // detector only reports DER for content that parses.
 var detectExts = []string{"", ".pem", ".crt", ".key", ".pub", ".pfx", ".p12", ".b64", ".base64", ".p7b", ".p7c", ".txt"}
 
-// FuzzDetectTypeAgreement is a differential test: `certconv show` classifies
-// in-memory bytes (DetectTypeFromNameAndBytes) while the TUI and the engine
-// classify a path (DetectType). Whenever the path detector commits to a type,
-// the bytes detector must report the same one, or the CLI and the TUI describe
-// the same file differently.
+// FuzzDetectTypeAgreement compares the detector that chooses how to run a
+// command (DetectType) with the one that describes a file
+// (DetectTypeFromNameAndBytes). Whenever the first commits to a type, the
+// second must report the same one, or certconv describes a file as one thing
+// and handles it as another.
 //
-// One difference is deliberate: DetectType calls a ".key" file a key unless it
-// also holds a certificate, while the bytes detector still names a lone
-// certificate or public key it finds inside one.
+// Two differences are deliberate. DetectType calls a ".key" file a key unless
+// it also holds a certificate, while the bytes detector still names a lone
+// certificate or public key it finds inside one. And where DetectType says
+// unknown, the bytes detector may recognise an indented key header, DER or
+// Base64.
 func FuzzDetectTypeAgreement(f *testing.F) {
 	pair := testutil.MakeCertPair(f)
 	for _, p := range []string{pair.CertPath, pair.KeyPath} {
@@ -53,7 +55,12 @@ func FuzzDetectTypeAgreement(f *testing.F) {
 			}
 			fromBytes := DetectTypeFromNameAndBytes(path, data)
 			if fromPath == FileTypeUnknown {
-				continue // the bytes detector may additionally sniff DER/base64 content
+				switch fromBytes {
+				case FileTypeUnknown, FileTypeKey, FileTypeDER, FileTypeBase64:
+				default:
+					t.Errorf("ext %q: DetectType=%q, DetectTypeFromNameAndBytes=%q for %q", ext, fromPath, fromBytes, data)
+				}
+				continue
 			}
 			if ext == ".key" && fromPath == FileTypeKey && (fromBytes == FileTypeCert || fromBytes == FileTypePublicKey) {
 				continue

@@ -176,22 +176,40 @@ The same extensions, with those whose content decides (`.pem`, `.crt`, `.cer`,
 `.key`), are the ones `IsCertLikeName` accepts. The CLI directory listing, the
 TUI file pane and the picker all ask it which files to show.
 
+There are two detectors, sharing one marker scan. `DetectType` picks the
+command to run on a path and trusts the name: a `.der` file is DER and a `.key`
+file is a key. `DetectTypeFromNameAndBytes` describes a file, so it goes by the
+content first and also recognises bare DER and Base64. Verified by:
+`TestDetection_ByContent` in `internal/cert/detect_content_test.go`, which
+lists every case where the two differ.
+
 DER detection (`IsDEREncoded`) checks the first byte for the ASN.1 SEQUENCE
 tag (`0x30`). This is a heuristic, not a full parse, but it's sufficient for
 the guard in `FromDER` and cheap enough to run on every candidate.
 
-## Dual parsing: openssl + crypto/x509
+## One summary, two readers
 
-Certificate summary data is extracted two ways:
+`Engine.Summary` (`summary.go`) describes a file for `certconv show`, for
+`certconv FILE` and for the TUI info pane:
 
-1. **openssl x509** (`info.go: Summary`) parses subject, issuer, dates,
-   serial via `-noout -subject -issuer -dates -serial`. This works for all
-   openssl-supported formats and is the primary path.
-2. **Go crypto/x509** (`parsex509.go: ParseCertFile`, `EnrichSummary`) adds
-   SANs, signature algorithm, public key info, key usage, ext key usage, CA
-   flag, self-signed detection, and SHA-256 fingerprint. This runs after
-   openssl succeeds and enriches the summary with fields that would require
-   multiple openssl invocations to extract.
+1. **Go crypto/x509** (`summaryInProcess`) answers when it can, without
+   starting a process. It supplies every field.
+2. **openssl** (`summaryFromOpenSSL`) reads the rest: P7B files, and any
+   certificate or PFX that Go cannot, such as one on the secp256k1 curve. It
+   supplies subject, issuer, dates and serial. SANs, key usage, the fingerprint
+   and the other `EnrichSummary` fields are added if Go can parse the
+   certificate openssl extracted.
+
+Dates have one format, the one openssl prints, because scripts read them from
+`show --json`. The two readers word some fields differently: Go writes
+`CN=leaf,O=Acme` where openssl writes `O=Acme, CN=leaf`, and openssl pads serial
+numbers to whole bytes. `TestSummary_InProcessAgreesWithOpenSSL` in
+`internal/cert/summary_agreement_test.go` runs both over the same files and
+fails on any difference it does not list.
+
+The CLI and the TUI still differ on a `.der` file in which Go finds no
+certificate. `Summary` calls it unknown. The TUI uses `SummaryTrustingName`,
+which asks openssl as well.
 
 The TUI's "Parsed" view (`parsedview.go`) renders the `crypto/x509` data
 directly, providing a fully Go-native view that doesn't depend on openssl at

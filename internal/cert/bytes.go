@@ -13,95 +13,10 @@ import (
 	"fmt"
 	"io"
 	"strings"
-	"time"
 	"unicode"
 
 	pkcs12 "software.sslmate.com/src/go-pkcs12"
 )
-
-// DetectTypeFromNameAndBytes determines the file type from a filename hint and
-// in-memory contents. It is the byte-slice counterpart to DetectType.
-func DetectTypeFromNameAndBytes(name string, data []byte) FileType {
-	ext := extension(name)
-	if ft, ok := typeByExtension[ext]; ok {
-		return ft
-	}
-
-	hasCert, hasKey := scanPEMMarkersBytes(data)
-	if hasCert && hasKey {
-		return FileTypeCombined
-	}
-	if hasCert {
-		return FileTypeCert
-	}
-	if hasKey {
-		return FileTypeKey
-	}
-	if hasPublicKeyMarkerIn(bytes.NewReader(data)) || isOpenSSHPublicKeyLine(ReadFirstNonEmptyLineBytes(data)) {
-		return FileTypePublicKey
-	}
-	if ext == ".key" {
-		// Same fallback as DetectType: trust the extension when the content
-		// has no marker we recognise (OpenSSH or otherwise unusual keys).
-		return FileTypeKey
-	}
-	if _, err := x509.ParseCertificate(data); err == nil {
-		return FileTypeDER
-	}
-	if looksLikeBase64Bytes(data) {
-		return FileTypeBase64
-	}
-	return FileTypeUnknown
-}
-
-// SummaryFromBytesWithPassword returns a pure-Go summary for browser and API
-// use, including password-protected PFX/P12 containers.
-func SummaryFromBytesWithPassword(name string, data []byte, password string) (*CertSummary, error) {
-	ft := DetectTypeFromNameAndBytes(name, data)
-	s := &CertSummary{
-		File:     name,
-		FileType: ft,
-	}
-
-	switch ft {
-	case FileTypeCert, FileTypeCombined, FileTypeDER:
-		c, err := ParseCertBytes(data)
-		if err != nil {
-			return s, err
-		}
-		populateSummaryFromCertificate(s, c)
-		return s, nil
-
-	case FileTypePFX:
-		c, _, err := ParsePFXCertificates(data, password)
-		if err != nil {
-			return s, err
-		}
-		populateSummaryFromCertificate(s, c)
-		return s, nil
-
-	case FileTypeKey:
-		s.KeyType = detectKeyTypeIn(bytes.NewReader(data))
-		return s, nil
-
-	case FileTypePublicKey:
-		line, err := ReadFirstNonEmptyLineBytes(data)
-		if err == nil {
-			if pk, pkErr := ParseOpenSSHPublicKeyLine(line); pkErr == nil {
-				s.PublicKeyAlgorithm = pk.Algorithm
-				s.PublicKeyComment = pk.Comment
-				return s, nil
-			}
-		}
-		if algo := describePEMPublicKeyBytes(data); algo != "" {
-			s.PublicKeyAlgorithm = algo
-		}
-		return s, nil
-
-	default:
-		return s, nil
-	}
-}
 
 // ParsePFXCertificates extracts the primary certificate and any additional
 // chain certificates from a DER-encoded PKCS#12/PFX container.
@@ -163,32 +78,6 @@ func firstNonEmptyLine(r io.Reader, emptyMsg string) (string, error) {
 		return "", err
 	}
 	return "", errors.New(emptyMsg)
-}
-
-func populateSummaryFromCertificate(s *CertSummary, c *x509.Certificate) {
-	s.Subject = c.Subject.String()
-	s.Issuer = c.Issuer.String()
-	s.NotBefore = c.NotBefore.UTC().Format(time.RFC3339)
-	s.NotAfter = c.NotAfter.UTC().Format(time.RFC3339)
-	s.Serial = strings.ToUpper(c.SerialNumber.Text(16))
-	EnrichSummary(s, c)
-}
-
-func scanPEMMarkersBytes(data []byte) (hasCert, hasKey bool) {
-	sc := bufio.NewScanner(bytes.NewReader(data))
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if strings.Contains(line, "BEGIN CERTIFICATE") {
-			hasCert = true
-		}
-		if keyHeaderRE.MatchString(line) {
-			hasKey = true
-		}
-		if hasCert && hasKey {
-			return hasCert, hasKey
-		}
-	}
-	return hasCert, hasKey
 }
 
 func hasPublicKeyMarkerIn(r io.Reader) bool {

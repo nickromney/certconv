@@ -82,8 +82,9 @@ func TestSecretsReachOpenSSLByFileDescriptorNeverArgv(t *testing.T) {
 			_, err := eng.FromPFX(ctx, pfx, out, pfxSecret)
 			return err
 		}, []delivery{{"-passin", pfxSecret}}},
-		{"Summary", func(eng *Engine, _ string) error {
-			_, err := eng.Summary(ctx, pfx, pfxSecret)
+		// Summary runs this for a PFX it cannot open in process.
+		{"summaryFromOpenSSL", func(eng *Engine, _ string) error {
+			_, err := eng.summaryFromOpenSSL(ctx, pfx, pfxSecret)
 			return err
 		}, []delivery{{"-passin", pfxSecret}}},
 		{"Details", func(eng *Engine, _ string) error {

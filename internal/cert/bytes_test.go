@@ -58,9 +58,9 @@ func TestSummaryFromBytes(t *testing.T) {
 		t.Fatalf("read cert: %v", err)
 	}
 
-	s, err := SummaryFromBytesWithPassword("test.pem", certData, "")
+	s, err := summaryInProcess("test.pem", certData, "")
 	if err != nil {
-		t.Fatalf("SummaryFromBytesWithPassword() error = %v", err)
+		t.Fatalf("summaryInProcess() error = %v", err)
 	}
 
 	if s.FileType != FileTypeCert {
@@ -82,9 +82,9 @@ func TestSummaryFromBytesWithPassword_PFX(t *testing.T) {
 		t.Fatalf("read pfx: %v", err)
 	}
 
-	s, err := SummaryFromBytesWithPassword("test.p12", pfxData, "secret")
+	s, err := summaryInProcess("test.p12", pfxData, "secret")
 	if err != nil {
-		t.Fatalf("SummaryFromBytesWithPassword() error = %v", err)
+		t.Fatalf("summaryInProcess() error = %v", err)
 	}
 
 	if s.FileType != FileTypePFX {
@@ -103,7 +103,7 @@ func TestSummaryFromBytesWithPassword_PFXWrongPassword(t *testing.T) {
 		t.Fatalf("read pfx: %v", err)
 	}
 
-	_, err = SummaryFromBytesWithPassword("test.p12", pfxData, "wrong")
+	_, err = summaryInProcess("test.p12", pfxData, "wrong")
 	if err == nil {
 		t.Fatal("expected error")
 	}

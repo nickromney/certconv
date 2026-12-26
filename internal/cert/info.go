@@ -1,8 +1,6 @@
 package cert
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"fmt"
 	"os"
@@ -10,109 +8,6 @@ import (
 	"strings"
 	"time"
 )
-
-// Summary returns a CertSummary for the given file.
-func (e *Engine) Summary(ctx context.Context, path string, password string) (*CertSummary, error) {
-	ft, err := DetectType(path)
-	if err != nil {
-		return nil, fmt.Errorf("detect type: %w", err)
-	}
-
-	s := &CertSummary{
-		File:     path,
-		FileType: ft,
-	}
-
-	switch ft {
-	case FileTypeP7B:
-		return e.P7BSummary(ctx, path)
-
-	case FileTypePFX:
-		// Extract cert from PFX then parse
-		extra := []ExtraFile{{Data: []byte(password)}}
-		pemOut, stderr, err := e.runPKCS12WithExtraFiles(ctx, extra,
-			"pkcs12", "-in", path, "-nokeys",
-			"-passin", fdArg(0),
-		)
-		if err != nil {
-			return s, fmt.Errorf("read pfx: %w", pfxReadError(err, stderr))
-		}
-		s, err = e.parseCertSummaryFromPEM(ctx, s, pemOut)
-		if err == nil {
-			if c, perr := ParseCertBytes(pemOut); perr == nil {
-				EnrichSummary(s, c)
-			}
-		}
-		return s, err
-
-	case FileTypeDER:
-		stdout, _, err := e.exec.Run(ctx, "x509", "-in", path, "-inform", "DER",
-			"-noout", "-subject", "-issuer", "-dates", "-serial")
-		if err != nil {
-			return s, fmt.Errorf("read der cert: %w", err)
-		}
-		parseSummaryFields(s, stdout)
-		if c, perr := ParseCertFile(path); perr == nil {
-			EnrichSummary(s, c)
-		}
-		return s, nil
-
-	case FileTypeCert, FileTypeCombined:
-		stdout, _, err := e.exec.Run(ctx, "x509", "-in", path,
-			"-noout", "-subject", "-issuer", "-dates", "-serial")
-		if err != nil {
-			return s, fmt.Errorf("read pem cert: %w", err)
-		}
-		parseSummaryFields(s, stdout)
-		if c, perr := ParseCertFile(path); perr == nil {
-			EnrichSummary(s, c)
-		}
-		return s, nil
-
-	case FileTypeKey:
-		s.KeyType = detectKeyType(path)
-		return s, nil
-
-	case FileTypePublicKey:
-		// Best-effort: OpenSSH "ssh-..." public keys are common.
-		line, err := ReadFirstNonEmptyLine(path)
-		if err == nil {
-			if pk, pkErr := ParseOpenSSHPublicKeyLine(line); pkErr == nil {
-				s.PublicKeyAlgorithm = pk.Algorithm
-				s.PublicKeyComment = pk.Comment
-			} else if hasPublicKeyMarker(path) {
-				s.PublicKeyAlgorithm = "PEM"
-			}
-		}
-		return s, nil
-
-	default:
-		return s, nil
-	}
-}
-
-// parseCertSummaryFromPEM pipes PEM bytes through x509 to extract summary fields.
-func (e *Engine) parseCertSummaryFromPEM(ctx context.Context, s *CertSummary, pemData []byte) (*CertSummary, error) {
-	// Write PEM to a temp file for openssl
-	tmp, err := os.CreateTemp("", "certconv-*.pem")
-	if err != nil {
-		return s, err
-	}
-	defer func() { _ = os.Remove(tmp.Name()) }()
-	if _, err := tmp.Write(pemData); err != nil {
-		_ = tmp.Close()
-		return s, err
-	}
-	_ = tmp.Close()
-
-	stdout, _, err := e.exec.Run(ctx, "x509", "-in", tmp.Name(),
-		"-noout", "-subject", "-issuer", "-dates", "-serial")
-	if err != nil {
-		return s, err
-	}
-	parseSummaryFields(s, stdout)
-	return s, nil
-}
 
 // PFXCertsPEM extracts all certificates from a PFX (including chain when present)
 // as PEM bytes. The password may be empty.
@@ -126,36 +21,6 @@ func (e *Engine) PFXCertsPEM(ctx context.Context, path string, password string) 
 		return nil, fmt.Errorf("read pfx certificates: %w", pfxReadError(err, stderr))
 	}
 	return stdout, nil
-}
-
-// parseSummaryFields parses openssl x509 output lines into CertSummary fields.
-func parseSummaryFields(s *CertSummary, data []byte) {
-	scanner := bufio.NewScanner(bytes.NewReader(data))
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		switch {
-		case strings.HasPrefix(line, "subject="):
-			s.Subject = strings.TrimSpace(strings.TrimPrefix(line, "subject="))
-		case strings.HasPrefix(line, "issuer="):
-			s.Issuer = strings.TrimSpace(strings.TrimPrefix(line, "issuer="))
-		case strings.HasPrefix(line, "notBefore="):
-			s.NotBefore = strings.TrimSpace(strings.TrimPrefix(line, "notBefore="))
-		case strings.HasPrefix(line, "notAfter="):
-			s.NotAfter = strings.TrimSpace(strings.TrimPrefix(line, "notAfter="))
-		case strings.HasPrefix(line, "serial="):
-			s.Serial = strings.TrimSpace(strings.TrimPrefix(line, "serial="))
-		}
-	}
-}
-
-// detectKeyType determines key type by scanning PEM headers.
-func detectKeyType(path string) KeyType {
-	f, err := os.Open(path)
-	if err != nil {
-		return KeyTypePKCS8
-	}
-	defer func() { _ = f.Close() }()
-	return detectKeyTypeIn(f)
 }
 
 // Details returns the full text output of the certificate.

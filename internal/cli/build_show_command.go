@@ -3,8 +3,6 @@ package cli
 import (
 	"context"
 	"fmt"
-	"os"
-	"strings"
 	"time"
 
 	"github.com/nickromney/certconv/internal/cert"
@@ -35,12 +33,9 @@ func buildShowCommand(engine *cert.Engine, pathInput *pathInputOptions) *cobra.C
 				return err
 			}
 
-			s, err := fastSummary(path, password.value)
-			if err != nil || s == nil {
-				s, err = engine.Summary(context.Background(), path, password.value)
-				if err != nil {
-					return err
-				}
+			s, err := engine.Summary(context.Background(), path, password.value)
+			if err != nil {
+				return err
 			}
 
 			if jsonOut {
@@ -54,41 +49,6 @@ func buildShowCommand(engine *cert.Engine, pathInput *pathInputOptions) *cobra.C
 	password.register(cmd, "p", "PFX password", "PFX password")
 	cmd.Flags().BoolVar(&jsonOut, "json", false, "Output JSON")
 	return cmd
-}
-
-func fastSummary(path, password string) (*cert.CertSummary, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-
-	s, err := cert.SummaryFromBytesWithPassword(path, data, password)
-	if err != nil {
-		return nil, err
-	}
-	if s == nil {
-		return nil, nil
-	}
-	if s.FileType == cert.FileTypeP7B {
-		return nil, nil
-	}
-
-	s.File = path
-	s.NotBefore = formatSummaryTimestamp(s.NotBefore)
-	s.NotAfter = formatSummaryTimestamp(s.NotAfter)
-	return s, nil
-}
-
-func formatSummaryTimestamp(raw string) string {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return ""
-	}
-	t, err := time.Parse(time.RFC3339, raw)
-	if err != nil {
-		return raw
-	}
-	return t.UTC().Format("Jan _2 15:04:05 2006 GMT")
 }
 
 func printSummaryHuman(s *cert.CertSummary) {

@@ -64,3 +64,8 @@ func parseOpenSSLDate(s string) time.Time {
 	}
 	return t
 }
+
+// formatOpenSSLDate writes a date the way openssl x509 -dates does.
+func formatOpenSSLDate(t time.Time) string {
+	return t.UTC().Format("Jan _2 15:04:05 2006 GMT")
+}

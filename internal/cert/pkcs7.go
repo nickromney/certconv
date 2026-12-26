@@ -43,14 +43,7 @@ func (e *Engine) P7BSummary(ctx context.Context, path string) (*CertSummary, err
 		FileType: FileTypeP7B,
 	}
 
-	s, err = e.parseCertSummaryFromPEM(ctx, s, stdout)
-	if err != nil {
-		return s, err
-	}
-	if c, perr := ParseCertBytes(stdout); perr == nil {
-		EnrichSummary(s, c)
-	}
-	return s, nil
+	return s, e.describePEM(ctx, s, stdout)
 }
 
 // P7BDetails returns the full text details of the first certificate in a P7B.

@@ -169,15 +169,15 @@ func TestSummary_DescribesTheCertificateInEveryContainer(t *testing.T) {
 		}
 	})
 
-	t.Run("from bytes, as certconv show reads it", func(t *testing.T) {
+	t.Run("in process, in the words certconv show prints", func(t *testing.T) {
 		for name, data := range map[string][]byte{"leaf.pem": p.leaf.certPEM(), "leaf.der": p.leaf.cert.Raw} {
-			s, err := SummaryFromBytesWithPassword(name, data, "")
+			s, err := summaryInProcess(name, data, "")
 			if err != nil {
 				t.Fatal(err)
 			}
 			if s.Fingerprint != fingerprintOf(p.leaf.cert) || s.Subject != "CN=leaf.example" || s.Issuer != "CN=root" ||
-				s.NotAfter != p.leaf.cert.NotAfter.UTC().Format(time.RFC3339) ||
-				s.NotBefore != p.leaf.cert.NotBefore.UTC().Format(time.RFC3339) ||
+				s.NotAfter != p.leaf.cert.NotAfter.UTC().Format("Jan _2 15:04:05 2006 GMT") ||
+				s.NotBefore != p.leaf.cert.NotBefore.UTC().Format("Jan _2 15:04:05 2006 GMT") ||
 				s.Serial != strings.ToUpper(p.leaf.cert.SerialNumber.Text(16)) || s.File != name {
 				t.Errorf("%s: got %+v", name, *s)
 			}
@@ -209,7 +209,7 @@ func TestSummary_KeysAndPublicKeys(t *testing.T) {
 		{"ec.pem", "-----BEGIN EC PRIVATE KEY-----\nAAAA\n-----END EC PRIVATE KEY-----\n", CertSummary{FileType: FileTypeKey, KeyType: KeyTypeEC}},
 		{"p8.pem", "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n", CertSummary{FileType: FileTypeKey, KeyType: KeyTypePKCS8}},
 		{"id.pub", "ssh-ed25519 " + sshPayloadPadded + " me@host\n", CertSummary{FileType: FileTypePublicKey, PublicKeyAlgorithm: "ssh-ed25519", PublicKeyComment: "me@host"}},
-		{"pub.pem", "-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PUBLIC KEY-----\n", CertSummary{FileType: FileTypePublicKey, PublicKeyAlgorithm: "PEM"}},
+		{"pub.pem", "-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PUBLIC KEY-----\n", CertSummary{FileType: FileTypePublicKey}},
 		{"odd.pub", "neither kind of public key\n", CertSummary{FileType: FileTypePublicKey}},
 		{"empty.pub", "", CertSummary{FileType: FileTypePublicKey}},
 		{"notes.txt", "hello\n", CertSummary{FileType: FileTypeUnknown}},
@@ -1113,7 +1113,7 @@ func TestParsePFXCertificates_TrustStore(t *testing.T) {
 	if !first.Equal(root.cert) || len(all) != 2 || !all[0].Equal(root.cert) || !all[1].Equal(other.cert) {
 		t.Errorf("got first %v and %d certificates", first.Subject, len(all))
 	}
-	s, err := SummaryFromBytesWithPassword("trust.p12", store, "pw")
+	s, err := summaryInProcess("trust.p12", store, "pw")
 	if err != nil || s.Subject != "CN=root" || s.FileType != FileTypePFX {
 		t.Errorf("summary: got %+v, %v", s, err)
 	}

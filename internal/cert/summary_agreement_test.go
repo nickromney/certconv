@@ -6,7 +6,6 @@ import (
 	"crypto/x509/pkix"
 	"encoding/base64"
 	"encoding/pem"
-	"errors"
 	"maps"
 	"math/big"
 	"os"
@@ -14,7 +13,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/nickromney/certconv/test/testutil"
 	pkcs12 "software.sslmate.com/src/go-pkcs12"
@@ -31,27 +29,6 @@ rhAGCqMyMDAwHQYDVR0OBBYEFJnjirA9qLljjkVLP8CoxIRd9jwBMA8GA1UdEwEB
 ogj9E+Pyru8Phv8CIDHM4B/1lHu+0IVKReYt4aUJJQpn/r1AmkPV5OMtF8O2
 -----END CERTIFICATE-----
 `
-
-// summaryInProcess is the answer certconv show gives before it tries openssl.
-func summaryInProcess(path string, data []byte, password string) (*CertSummary, error) {
-	s, err := SummaryFromBytesWithPassword(path, data, password)
-	if err != nil {
-		return nil, err
-	}
-	if s.FileType == FileTypeP7B {
-		return nil, errors.New("P7B is left to openssl")
-	}
-	for _, date := range []*string{&s.NotBefore, &s.NotAfter} {
-		if t, err := time.Parse(time.RFC3339, *date); err == nil {
-			*date = t.Format("Jan _2 15:04:05 2006 GMT")
-		}
-	}
-	return s, nil
-}
-
-func (e *Engine) summaryFromOpenSSL(ctx context.Context, path, password string) (*CertSummary, error) {
-	return e.Summary(ctx, path, password)
-}
 
 const noAnswer FileType = "no answer"
 
@@ -98,6 +75,7 @@ func TestSummary_InProcessAgreesWithOpenSSL(t *testing.T) {
 	// The same names, in the opposite order and with different escaping.
 	acmeName := [2]string{`CN=Acme CA,O=Acme\, Ltd,C=GB`, `C=GB, O=Acme, Ltd, CN=Acme CA`}
 	leafName := [2]string{`CN=leaf,C=GB,1.2.840.113549.1.9.1=#0c0b6140622e6578616d706c65`, `C=GB, CN=leaf, emailAddress=a@b.example`}
+	sshDiffers := map[string][2]string{"PublicKeyAlgorithm": {"ssh-ed25519", ""}, "PublicKeyComment": {"me@host", ""}}
 	leafDiffers := map[string][2]string{"Subject": leafName, "Issuer": acmeName}
 
 	type testCase struct {
@@ -123,8 +101,6 @@ func TestSummary_InProcessAgreesWithOpenSSL(t *testing.T) {
 		same("ec.key", root.keyPEM(t), FileTypeKey),
 		same("rsa.key", []byte("-----BEGIN RSA PRIVATE KEY-----\nAAAA\n-----END RSA PRIVATE KEY-----\n"), FileTypeKey),
 		same("p8.pem", []byte("-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n"), FileTypeKey),
-		same("id.pub", sshPublic, FileTypePublicKey),
-		same("id.txt", sshPublic, FileTypePublicKey),
 		same("odd.pub", []byte("neither kind of public key\n"), FileTypePublicKey),
 		same("root.b64", []byte(base64.StdEncoding.EncodeToString(root.cert.Raw)), FileTypeBase64),
 		same("notes.txt", []byte("this is not a certificate!\n"), FileTypeUnknown),
@@ -137,6 +113,10 @@ func TestSummary_InProcessAgreesWithOpenSSL(t *testing.T) {
 		{name: "serial.pem", data: shortSerial.certPEM(), inProcess: FileTypeCert, openssl: FileTypeCert, differ: map[string][2]string{"Serial": {"A", "0A"}}},
 		{name: "public.pem", data: publicPEM, inProcess: FileTypePublicKey, openssl: FileTypePublicKey, differ: map[string][2]string{"PublicKeyAlgorithm": {"ECDSA P-256", "PEM"}}},
 		{name: "corrupt-public.pem", data: []byte("-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PUBLIC KEY-----\n"), inProcess: FileTypePublicKey, openssl: FileTypePublicKey, differ: map[string][2]string{"PublicKeyAlgorithm": {"", "PEM"}}},
+
+		// openssl does not know the OpenSSH format, and is never asked.
+		{name: "id.pub", data: sshPublic, inProcess: FileTypePublicKey, openssl: FileTypePublicKey, differ: sshDiffers},
+		{name: "id.txt", data: sshPublic, inProcess: FileTypePublicKey, openssl: FileTypePublicKey, differ: sshDiffers},
 
 		// Only openssl can read these.
 		{name: "k1.pem", data: []byte(secp256k1Cert), inProcess: noAnswer, openssl: FileTypeCert},
@@ -199,6 +179,11 @@ func TestSummary_InProcessAgreesWithOpenSSL(t *testing.T) {
 				return
 			}
 
+			// openssl unpacks a PFX for Go to read the certificate inside.
+			if tc.openssl == FileTypePFX && openssl.Fingerprint != fingerprintOf(root.cert) {
+				t.Errorf("openssl: got fingerprint %q", openssl.Fingerprint)
+			}
+
 			a, b := comparedFields(inProcess), comparedFields(openssl)
 			for field := range a {
 				want, listed := tc.differ[field]
@@ -211,6 +196,68 @@ func TestSummary_InProcessAgreesWithOpenSSL(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Summary answers in process when it can and runs openssl when it must.
+func TestSummary_AsksOpenSSLOnlyWhenGoCannotAnswer(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	root := issue(t, "root", nil, issueOptions{ca: true})
+	k1, _ := pem.Decode([]byte(secp256k1Cert))
+	k1PEM := write(t, dir, "k1.pem", []byte(secp256k1Cert))
+	k1DER := write(t, dir, "k1.der", k1.Bytes)
+	junkDER := write(t, dir, "junk.der", []byte("this is not a certificate!"))
+
+	for _, path := range []string{
+		write(t, dir, "root.pem", root.certPEM()),
+		write(t, dir, "root.der", root.cert.Raw),
+		write(t, dir, "root.key", root.keyPEM(t)),
+		write(t, dir, "notes.txt", []byte("notes!")),
+	} {
+		rec := &recordingExecutor{}
+		if _, err := NewEngine(rec).SummaryTrustingName(ctx, path, ""); err != nil || len(rec.calls) != 0 {
+			t.Errorf("%s: %v after %d openssl runs", filepath.Base(path), err, len(rec.calls))
+		}
+	}
+
+	eng := NewDefaultEngine()
+	s, err := eng.Summary(ctx, k1PEM, "")
+	if err != nil || s.FileType != FileTypeCert || !strings.HasSuffix(s.Subject, "k1") || s.NotAfter != "Jan 30 22:58:10 2028 GMT" ||
+		s.NotBefore != "Dec 26 22:58:10 2026 GMT" || s.Serial != "2F18EC878498B9CDAE5472F0FACD26B420A944D5" || s.Fingerprint != "" {
+		t.Errorf("k1.pem: got %+v, %v", s, err)
+	}
+
+	// The one kind of file on which the CLI and the TUI still differ.
+	for _, path := range []string{k1DER, junkDER} {
+		if s, err := eng.Summary(ctx, path, ""); err != nil || s.FileType != FileTypeUnknown {
+			t.Errorf("Summary of %s: got %+v, %v", filepath.Base(path), s, err)
+		}
+	}
+	if s, err := eng.SummaryTrustingName(ctx, k1DER, ""); err != nil || s.FileType != FileTypeDER || !strings.HasSuffix(s.Subject, "k1") {
+		t.Errorf("k1.der: got %+v, %v", s, err)
+	}
+	if s, err := eng.SummaryTrustingName(ctx, junkDER, ""); err == nil || s == nil || s.FileType != FileTypeDER || !strings.HasPrefix(err.Error(), "read der cert: ") {
+		t.Errorf("junk.der: got %+v, %v", s, err)
+	}
+
+	// On an error the type is still reported, for the TUI to offer actions.
+	odd := write(t, dir, "odd.pem", []byte(fakeCertPEM))
+	if s, err := eng.Summary(ctx, odd, ""); err == nil || s == nil || s.FileType != FileTypeCert || !strings.HasPrefix(err.Error(), "read pem cert: ") {
+		t.Errorf("odd.pem: got %+v, %v", s, err)
+	}
+	if _, err := eng.Summary(ctx, filepath.Join(dir, "missing.pem"), ""); err == nil || !strings.HasPrefix(err.Error(), "detect type: open ") {
+		t.Errorf("missing.pem: got %v", err)
+	}
+
+	// A .key file is a key by name, even when its certificate is unreadable.
+	oddKey := write(t, dir, "odd.key", []byte(fakeCertPEM))
+	if s, err := eng.Summary(ctx, oddKey, ""); err != nil || s.FileType != FileTypeKey || s.KeyType != KeyTypePKCS8 {
+		t.Errorf("odd.key: got %+v, %v", s, err)
+	}
+	oddPublic := write(t, dir, "odd-public.key", []byte(fakeCertPEM+"-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PUBLIC KEY-----\n"))
+	if s, err := eng.Summary(ctx, oddPublic, ""); err != nil || s.FileType != FileTypePublicKey || s.PublicKeyAlgorithm != "PEM" {
+		t.Errorf("odd-public.key: got %+v, %v", s, err)
 	}
 }
 
