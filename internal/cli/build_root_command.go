@@ -21,21 +21,110 @@ type pathInputOptions struct {
 	path0Stdin bool
 }
 
+// rootOptions holds the flags declared on the root command.
+type rootOptions struct {
+	tui                 bool
+	noColor             bool
+	ascii               bool
+	plain               bool
+	quiet               bool
+	noWarnInlineSecrets bool
+	pathInput           pathInputOptions
+	quickDER            bool
+	quickPassword       secretFlag
+	quickKeyPassword    secretFlag
+}
+
+// check refuses flags that do not go together. onRoot is false when a subcommand
+// is running.
+func (o *rootOptions) check(onRoot bool) error {
+	switch {
+	case o.tui && !onRoot:
+		// --tui is an alias for `certconv tui`: say so rather than ignore it.
+		return &ExitError{Code: 2, Msg: "--tui cannot be used with subcommands (use: certconv tui)"}
+	case o.quickDER && !onRoot:
+		return &ExitError{Code: 2, Msg: "--der is only valid without subcommands"}
+	case o.pathInput.pathStdin && o.pathInput.path0Stdin:
+		return &ExitError{Code: 2, Msg: "use only one of --path-stdin or --path0-stdin"}
+	}
+	return nil
+}
+
+// output defaults to human-friendly output when interactive, and sane/log-friendly
+// output when piped.
+func (o *rootOptions) output() outputOptions {
+	isTTY := isTerminalFn(os.Stdout)
+	return outputOptions{
+		color:   isTTY && !o.noColor && !o.plain && !envRefusesColor(),
+		unicode: isTTY && !o.ascii && !o.plain,
+		quiet:   o.quiet,
+	}
+}
+
+func envRefusesColor() bool {
+	return strings.TrimSpace(os.Getenv("NO_COLOR")) != "" || strings.TrimSpace(os.Getenv("TERM")) == "dumb"
+}
+
+// run is certconv without a subcommand.
+func (o *rootOptions) run(cmd *cobra.Command, engine *cert.Engine, runTUI func(startDir string) error, args []string) error {
+	if o.quickDER {
+		if o.tui {
+			return &ExitError{Code: 2, Msg: "--der cannot be used with --tui"}
+		}
+		return runQuickDER(cmd, engine, args, &o.quickPassword, &o.quickKeyPassword)
+	}
+
+	if len(args) > 0 {
+		startPath, err := resolveTUIArg(args)
+		if err != nil {
+			return err
+		}
+		if o.tui || isInteractiveTTY() {
+			return launchTUI(runTUI, startPath)
+		}
+		return runAutoPathAction(cmd, engine, startPath)
+	}
+
+	if o.tui {
+		return launchTUI(runTUI, "")
+	}
+
+	// No subcommand: only auto-launch TUI when interactive.
+	if !isInteractiveTTY() {
+		_ = cmd.Help()
+		return &ExitError{Code: 2, Silent: true}
+	}
+	if runTUI != nil {
+		return runTUI("")
+	}
+	return cmd.Help()
+}
+
+// checkTUI reports why the TUI cannot start, if it cannot.
+func checkTUI(runTUI func(startDir string) error) error {
+	if !isInteractiveTTY() {
+		return &ExitError{Code: 2, Msg: "TUI requires a TTY (interactive stdin/stdout)"}
+	}
+	if runTUI == nil {
+		return fmt.Errorf("TUI is not available")
+	}
+	return nil
+}
+
+func launchTUI(runTUI func(startDir string) error, startPath string) error {
+	if err := checkTUI(runTUI); err != nil {
+		return err
+	}
+	return runTUI(startPath)
+}
+
 // NewRootCmd creates the cobra root command with all subcommands.
 // The runTUI function is called when no subcommand is given.
 func NewRootCmd(engine *cert.Engine, runTUI func(startDir string) error, buildInfo BuildInfo) *cobra.Command {
-	var (
-		flagTUI                 bool
-		flagNoColor             bool
-		flagASCII               bool
-		flagPlain               bool
-		flagQuiet               bool
-		flagNoWarnInlineSecrets bool
-		pathInput               pathInputOptions
-		quickDER                bool
-		quickPassword           = secretFlag{name: "password"}
-		quickKeyPassword        = secretFlag{name: "key-password"}
-	)
+	opts := &rootOptions{
+		quickPassword:    secretFlag{name: "password"},
+		quickKeyPassword: secretFlag{name: "key-password"},
+	}
 
 	root := &cobra.Command{}
 	root.Use = "certconv [FILE]"
@@ -43,82 +132,14 @@ func NewRootCmd(engine *cert.Engine, runTUI func(startDir string) error, buildIn
 	root.Long = "certconv is a local-first certificate toolkit with an interactive TUI and a script-friendly CLI. Inspect certificate/key files, verify chains, and convert between PEM, DER, PFX/P12, and Base64. It does not generate new certificates or call remote services."
 	root.Args = cobra.MaximumNArgs(1)
 	root.RunE = func(cmd *cobra.Command, args []string) error {
-		if quickDER {
-			if flagTUI {
-				return &ExitError{Code: 2, Msg: "--der cannot be used with --tui"}
-			}
-			return runQuickDER(cmd, engine, args, &quickPassword, &quickKeyPassword)
-		}
-
-		if len(args) > 0 {
-			startPath, err := resolveTUIArg(args)
-			if err != nil {
-				return err
-			}
-			if flagTUI || isInteractiveTTY() {
-				if !isInteractiveTTY() {
-					return &ExitError{Code: 2, Msg: "TUI requires a TTY (interactive stdin/stdout)"}
-				}
-				if runTUI != nil {
-					return runTUI(startPath)
-				}
-				return fmt.Errorf("TUI is not available")
-			}
-			return runAutoPathAction(cmd, engine, startPath)
-		}
-
-		if flagTUI {
-			if !isInteractiveTTY() {
-				return &ExitError{Code: 2, Msg: "TUI requires a TTY (interactive stdin/stdout)"}
-			}
-			if runTUI != nil {
-				return runTUI("")
-			}
-			return fmt.Errorf("TUI is not available")
-		}
-
-		// No subcommand: only auto-launch TUI when interactive.
-		if !isInteractiveTTY() {
-			_ = cmd.Help()
-			return &ExitError{Code: 2, Silent: true}
-		}
-		if runTUI != nil {
-			return runTUI("")
-		}
-		return cmd.Help()
+		return opts.run(cmd, engine, runTUI, args)
 	}
-	root.PersistentPreRunE = func(cmd *cobra.Command, args []string) error {
-		// Treat --tui as an alias for `certconv tui`. If a subcommand is used,
-		// error rather than silently ignoring it.
-		if flagTUI && cmd != root {
-			return &ExitError{Code: 2, Msg: "--tui cannot be used with subcommands (use: certconv tui)"}
+	root.PersistentPreRunE = func(cmd *cobra.Command, _ []string) error {
+		if err := opts.check(cmd == root); err != nil {
+			return err
 		}
-		if quickDER && cmd != root {
-			return &ExitError{Code: 2, Msg: "--der is only valid without subcommands"}
-		}
-		if pathInput.pathStdin && pathInput.path0Stdin {
-			return &ExitError{Code: 2, Msg: "use only one of --path-stdin or --path0-stdin"}
-		}
-		// Default to human-friendly output when interactive, and sane/log-friendly
-		// output when piped.
-		isTTY := isTerminalFn(os.Stdout)
-		color := isTTY
-		if flagNoColor || flagPlain {
-			color = false
-		}
-		if strings.TrimSpace(os.Getenv("NO_COLOR")) != "" {
-			color = false
-		}
-		if strings.TrimSpace(os.Getenv("TERM")) == "dumb" {
-			color = false
-		}
-
-		unicode := isTTY
-		if flagASCII || flagPlain {
-			unicode = false
-		}
-		setOutputOptions(cmd.OutOrStdout(), cmd.ErrOrStderr(), outputOptions{color: color, unicode: unicode, quiet: flagQuiet})
-		setInlineSecretWarnings(!flagNoWarnInlineSecrets)
+		setOutputOptions(cmd.OutOrStdout(), cmd.ErrOrStderr(), opts.output())
+		setInlineSecretWarnings(!opts.noWarnInlineSecrets)
 		return nil
 	}
 	root.Version = buildInfo.Version + "\nbuild_time: " + buildInfo.BuildTime + "\ngit_commit: " + buildInfo.GitCommit
@@ -131,35 +152,35 @@ Running certconv with no arguments launches the interactive TUI when
 stdin and stdout are a TTY. Use subcommands for scripting and pipelines.
 `)
 
-	root.PersistentFlags().BoolVar(&flagTUI, "tui", false, "Launch the interactive TUI")
-	root.PersistentFlags().BoolVar(&flagNoColor, "no-color", false, "Disable ANSI color output")
-	root.PersistentFlags().BoolVar(&flagASCII, "ascii", false, "Use ASCII-only output (no Unicode glyphs)")
-	root.PersistentFlags().BoolVarP(&flagQuiet, "quiet", "q", false, "Suppress status output (errors still print)")
-	root.PersistentFlags().BoolVar(&flagPlain, "plain", false, "Plain output (implies --no-color and --ascii)")
-	root.PersistentFlags().BoolVar(&flagNoWarnInlineSecrets, "no-warn-inline-secrets", false, "Disable warnings for inline secret flags")
-	root.PersistentFlags().BoolVar(&pathInput.pathStdin, "path-stdin", false, "Read missing path args from stdin (newline-delimited)")
-	root.PersistentFlags().BoolVar(&pathInput.path0Stdin, "path0-stdin", false, "Read missing path args from stdin (NUL-delimited)")
-	root.Flags().BoolVarP(&quickDER, "der", "d", false, "Quick convert FILE to DER and write bytes to stdout")
-	quickPassword.register(root, "", "Password for quick conversion when reading PFX input", "quick-conversion password")
-	quickKeyPassword.register(root, "", "Private key password for quick conversion when reading key input", "quick-conversion key password")
+	root.PersistentFlags().BoolVar(&opts.tui, "tui", false, "Launch the interactive TUI")
+	root.PersistentFlags().BoolVar(&opts.noColor, "no-color", false, "Disable ANSI color output")
+	root.PersistentFlags().BoolVar(&opts.ascii, "ascii", false, "Use ASCII-only output (no Unicode glyphs)")
+	root.PersistentFlags().BoolVarP(&opts.quiet, "quiet", "q", false, "Suppress status output (errors still print)")
+	root.PersistentFlags().BoolVar(&opts.plain, "plain", false, "Plain output (implies --no-color and --ascii)")
+	root.PersistentFlags().BoolVar(&opts.noWarnInlineSecrets, "no-warn-inline-secrets", false, "Disable warnings for inline secret flags")
+	root.PersistentFlags().BoolVar(&opts.pathInput.pathStdin, "path-stdin", false, "Read missing path args from stdin (newline-delimited)")
+	root.PersistentFlags().BoolVar(&opts.pathInput.path0Stdin, "path0-stdin", false, "Read missing path args from stdin (NUL-delimited)")
+	root.Flags().BoolVarP(&opts.quickDER, "der", "d", false, "Quick convert FILE to DER and write bytes to stdout")
+	opts.quickPassword.register(root, "", "Password for quick conversion when reading PFX input", "quick-conversion password")
+	opts.quickKeyPassword.register(root, "", "Private key password for quick conversion when reading key input", "quick-conversion key password")
 
 	root.AddCommand(
 		buildTUICommand(runTUI),
-		buildShowCommand(engine, &pathInput),
-		buildShowFullCommand(engine, &pathInput),
-		buildVerifyCommand(engine, &pathInput),
-		buildMatchCommand(engine, &pathInput),
-		buildExpiryCommand(engine, &pathInput),
-		buildToPFXCommand(engine, &pathInput),
-		buildFromPFXCommand(engine, &pathInput),
-		buildToDERCommand(engine, &pathInput),
-		buildFromDERCommand(engine, &pathInput),
-		buildToBase64Command(engine, &pathInput),
-		buildFromBase64Command(engine, &pathInput),
-		buildCombineCommand(engine, &pathInput),
-		buildFromP7BCommand(engine, &pathInput),
-		buildLintCommand(&pathInput),
-		buildChainCommand(&pathInput),
+		buildShowCommand(engine, &opts.pathInput),
+		buildShowFullCommand(engine, &opts.pathInput),
+		buildVerifyCommand(engine, &opts.pathInput),
+		buildMatchCommand(engine, &opts.pathInput),
+		buildExpiryCommand(engine, &opts.pathInput),
+		buildToPFXCommand(engine, &opts.pathInput),
+		buildFromPFXCommand(engine, &opts.pathInput),
+		buildToDERCommand(engine, &opts.pathInput),
+		buildFromDERCommand(engine, &opts.pathInput),
+		buildToBase64Command(engine, &opts.pathInput),
+		buildFromBase64Command(engine, &opts.pathInput),
+		buildCombineCommand(engine, &opts.pathInput),
+		buildFromP7BCommand(engine, &opts.pathInput),
+		buildLintCommand(&opts.pathInput),
+		buildChainCommand(&opts.pathInput),
 		buildDoctorCommand(),
 		buildLocalCACommand(),
 		buildVersionCommand(buildInfo),
@@ -204,11 +225,8 @@ func buildTUICommand(runTUI func(startDir string) error) *cobra.Command {
 		Short: "Launch the interactive TUI",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if !isInteractiveTTY() {
-				return &ExitError{Code: 2, Msg: "TUI requires a TTY (interactive stdin/stdout)"}
-			}
-			if runTUI == nil {
-				return fmt.Errorf("TUI is not available")
+			if err := checkTUI(runTUI); err != nil {
+				return err
 			}
 			startPath, err := resolveTUIArg(args)
 			if err != nil {
