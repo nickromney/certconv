@@ -53,19 +53,7 @@ func (e *Engine) P7BDetails(ctx context.Context, path string) (*CertDetails, err
 		return nil, err
 	}
 
-	// Write extracted PEM to temp file for x509 -text.
-	tmp, err := os.CreateTemp("", "certconv-p7b-*.pem")
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = os.Remove(tmp.Name()) }()
-	if _, err := tmp.Write(stdout); err != nil {
-		_ = tmp.Close()
-		return nil, err
-	}
-	_ = tmp.Close()
-
-	textOut, _, err := e.exec.Run(ctx, "x509", "-in", tmp.Name(), "-text", "-noout")
+	textOut, err := e.x509OnPEM(ctx, stdout, "-text", "-noout")
 	if err != nil {
 		return nil, err
 	}

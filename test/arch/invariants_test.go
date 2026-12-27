@@ -229,7 +229,7 @@ func TestNoWriteCanReplaceAnExistingFile(t *testing.T) {
 	// to a path they have just created themselves.
 	writeFileAllowed := map[string]string{
 		"internal/cert/convert.go:fillTempFile": "writes the temp file its caller made with newTempPath",
-		"internal/cert/derbytes.go:DERBytes":    "writes inside a directory viaTempDir made with os.MkdirTemp",
+		"internal/cert/certs.go:viaPEMFile":     "writes inside a directory viaTempDir made with os.MkdirTemp",
 	}
 	used := map[string]bool{}
 

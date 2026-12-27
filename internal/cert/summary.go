@@ -104,13 +104,9 @@ func (e *Engine) summaryFromOpenSSL(ctx context.Context, path string, password s
 		return e.P7BSummary(ctx, path)
 
 	case FileTypePFX:
-		extra := []ExtraFile{{Data: []byte(password)}}
-		pemOut, stderr, err := e.runPKCS12WithExtraFiles(ctx, extra,
-			"pkcs12", "-in", path, "-nokeys",
-			"-passin", fdArg(0),
-		)
+		pemOut, err := e.PFXCertsPEM(ctx, path, password)
 		if err != nil {
-			return s, fmt.Errorf("read pfx: %w", pfxReadError(err, stderr))
+			return s, err
 		}
 		return s, e.describePEM(ctx, s, pemOut)
 
@@ -139,18 +135,9 @@ func (e *Engine) summaryFromOpenSSL(ctx context.Context, path string, password s
 
 // describePEM fills in s from the first certificate in pemData.
 func (e *Engine) describePEM(ctx context.Context, s *CertSummary, pemData []byte) error {
-	tmp, err := os.CreateTemp("", "certconv-*.pem")
-	if err != nil {
-		return err
-	}
-	defer func() { _ = os.Remove(tmp.Name()) }()
-	if _, err := tmp.Write(pemData); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	_ = tmp.Close()
-
-	if err := e.describeFile(ctx, s, tmp.Name()); err != nil {
+	if _, err := viaPEMFile(pemData, func(path string) ([]byte, error) {
+		return nil, e.describeFile(ctx, s, path)
+	}); err != nil {
 		return err
 	}
 	if c, err := ParseCertBytes(pemData); err == nil {

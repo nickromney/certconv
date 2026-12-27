@@ -3,7 +3,6 @@ package cert
 import (
 	"context"
 	"fmt"
-	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -42,26 +41,12 @@ func (e *Engine) Details(ctx context.Context, path string, password string) (*Ce
 		return e.P7BDetails(ctx, path)
 
 	case FileTypePFX:
-		extra := []ExtraFile{{Data: []byte(password)}}
-		pemOut, stderr, err := e.runPKCS12WithExtraFiles(ctx, extra,
-			"pkcs12", "-in", path, "-nokeys",
-			"-passin", fdArg(0),
-		)
+		pemOut, err := e.PFXCertsPEM(ctx, path, password)
 		if err != nil {
-			return d, fmt.Errorf("read pfx: %w", pfxReadError(err, stderr))
+			return d, err
 		}
 		d.PFXCerts = pemOut
-		tmp, err := os.CreateTemp("", "certconv-*.pem")
-		if err != nil {
-			return d, err
-		}
-		defer func() { _ = os.Remove(tmp.Name()) }()
-		if _, err := tmp.Write(pemOut); err != nil {
-			_ = tmp.Close()
-			return d, err
-		}
-		_ = tmp.Close()
-		stdout, _, err = e.exec.Run(ctx, "x509", "-in", tmp.Name(), "-text", "-noout")
+		stdout, err = e.x509OnPEM(ctx, pemOut, "-text", "-noout")
 		if err != nil {
 			return d, err
 		}
