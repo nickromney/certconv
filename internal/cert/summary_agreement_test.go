@@ -74,7 +74,7 @@ func TestSummary_InProcessAgreesWithOpenSSL(t *testing.T) {
 
 	// The same names, in the opposite order and with different escaping.
 	acmeName := [2]string{`CN=Acme CA,O=Acme\, Ltd,C=GB`, `C=GB, O=Acme, Ltd, CN=Acme CA`}
-	leafName := [2]string{`CN=leaf,C=GB,1.2.840.113549.1.9.1=#0c0b6140622e6578616d706c65`, `C=GB, CN=leaf, emailAddress=a@b.example`}
+	leafName := [2]string{`CN=leaf,C=GB,1.2.840.113549.1.9.1=a@b.example`, `C=GB, CN=leaf, emailAddress=a@b.example`}
 	sshDiffers := map[string][2]string{"PublicKeyAlgorithm": {"ssh-ed25519", ""}, "PublicKeyComment": {"me@host", ""}}
 	leafDiffers := map[string][2]string{"Subject": leafName, "Issuer": acmeName}
 

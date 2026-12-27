@@ -374,10 +374,12 @@ make help           # Show all targets
 
 Install [mise](https://mise.jdx.dev/getting-started.html), trust this checkout
 (`mise trust`), and run `make prereqs`. `mise.toml` pins Go 1.27.5,
-golangci-lint 2.16.0, govulncheck 1.11.0 and yamllint 1.38.0. Make targets,
-the aggregate pre-push gate and CI use that project environment, even when the
-interactive shell has a different Go selected. Release builds and Docker use
-the same Go patch. Tool installation does not change global mise selections.
+golangci-lint 2.16.0, govulncheck 1.11.0 and yamllint 1.38.0. Make targets and
+the pre-push gate use that project environment, even when the interactive shell
+has a different Go selected. Release builds (`.github/workflows/release.yml`)
+and Docker do not use mise; they pin the same Go patch themselves, and a test
+fails if any of the pins differ. Tool installation does not change global mise
+selections.
 
 Local validation is managed by lefthook. Install it with `make hooks` or
 `lefthook install`; skip a hook run with `LEFTHOOK=0 git ...` or
