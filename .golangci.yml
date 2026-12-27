@@ -12,10 +12,9 @@ linters:
     - staticcheck
     - unused
   settings:
-    # The highest score in the code today, so that nothing gets worse. What is
-    # left near it is flat: one switch or one builder with a branch per case.
+    # A function that scores above this is doing more than one job: split it.
     gocyclo:
-      min-complexity: 26
+      min-complexity: 15
     # Layering: cert (engine) and config are leaves; cli and tui sit beside
     # each other; only cmd/ wires them together.
     depguard:
