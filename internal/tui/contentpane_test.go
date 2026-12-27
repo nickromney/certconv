@@ -1,8 +1,11 @@
 package tui
 
 import (
+	"errors"
 	"strings"
 	"testing"
+
+	"github.com/nickromney/certconv/internal/cert"
 )
 
 func TestContentPaneMode_CycleWraps(t *testing.T) {
@@ -95,4 +98,54 @@ func TestContentPane_OneLineAlreadySingleLine_WrapsDisplayButCopyStaysOneLine(t 
 func (cp *contentPane) seed(mode contentPaneMode, text string) {
 	cp.views[mode] = viewState{status: viewReady, body: viewBody{text: text}}
 	cp.refreshViewport(true)
+}
+
+// A view can stop being offered while it is on screen. The next one is then
+// its neighbour in the cycle, not the second view.
+func TestCycle_FromAViewNoLongerOffered(t *testing.T) {
+	in := viewInputs{fileType: cert.FileTypeCert}
+	for _, tc := range []struct {
+		from contentPaneMode
+		next bool
+		want contentPaneMode
+	}{
+		{contentPaneModeDetailsNoBag, true, contentPaneModeParsed},
+		{contentPaneModeDetailsNoBag, false, contentPaneModeDetails},
+		{contentPaneModePFXBase64, true, contentPaneModeContent},
+		{contentPaneModePFXBase64, false, contentPaneModeDERBase64},
+		// Offered views step as they always have.
+		{contentPaneModeContent, false, contentPaneModeDERBase64},
+		{contentPaneModeDetails, true, contentPaneModeParsed},
+	} {
+		cp := newContentPane(0)
+		cp.SetMode(tc.from)
+		cp.cycle(tc.next, in)
+		if cp.Mode() != tc.want {
+			t.Errorf("from %q, next %v: got %q, want %q", tc.from.Title(), tc.next, cp.Mode().Title(), tc.want.Title())
+		}
+	}
+}
+
+// An error on screen can be copied, in every view, and the message says that an
+// error is what was copied.
+func TestCopy_AFailedViewGivesItsError(t *testing.T) {
+	for mode := range contentPaneModeCount {
+		if contentViews[mode].derive != nil {
+			continue // not offered unless its source loaded
+		}
+		cp := newContentPane(0)
+		cp.SetMode(mode)
+		cp.views[mode] = viewState{status: viewFailed, err: errors.New("openssl said no")}
+		if !cp.CanCopy() || cp.CopyText() != "openssl said no" || cp.CopyLabel() != contentViews[mode].copyLabel+" error" {
+			t.Errorf("%s: can copy %v, %q as %q", mode.Title(), cp.CanCopy(), cp.CopyText(), cp.CopyLabel())
+		}
+		cp.views[mode] = viewState{status: viewReady, body: viewBody{text: "text"}}
+		if cp.CopyText() != "text" || cp.CopyLabel() != contentViews[mode].copyLabel {
+			t.Errorf("%s: %q as %q", mode.Title(), cp.CopyText(), cp.CopyLabel())
+		}
+		cp.views[mode] = viewState{status: viewLoading}
+		if cp.CanCopy() {
+			t.Errorf("%s: can copy while loading", mode.Title())
+		}
+	}
 }

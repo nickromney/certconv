@@ -142,8 +142,12 @@ func (cp *contentPane) CanCopy() bool {
 	return st.status != viewLoading && strings.TrimSpace(cp.CopyText()) != ""
 }
 
+// CopyText gives what the pane shows: the view's text, or its error.
 func (cp *contentPane) CopyText() string {
-	_, text := cp.visible()
+	st, text := cp.visible()
+	if st.status == viewFailed {
+		text = st.err.Error()
+	}
 	if contentViews[cp.mode].lastAction {
 		return cp.detailsCopyText(text)
 	}
@@ -162,9 +166,14 @@ func (cp *contentPane) detailsCopyText(details string) string {
 	return details + "\n\nLast action:\n" + cp.lastActionText
 }
 
-// CopyLabel returns a human-readable description for toast messages
-// when the current view is copied to the clipboard.
-func (m contentPaneMode) CopyLabel() string { return contentViews[m].copyLabel }
+// CopyLabel describes what CopyText gives, for the message shown after a copy.
+func (cp *contentPane) CopyLabel() string {
+	label := contentViews[cp.mode].copyLabel
+	if st, _ := cp.visible(); st.status == viewFailed {
+		return label + " error"
+	}
+	return label
+}
 
 func (cp *contentPane) titleText() string {
 	if cp.fileName != "" {

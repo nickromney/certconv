@@ -1163,8 +1163,8 @@ func TestUpdateKey_CopyFromPaneContent_UsesViewLabel(t *testing.T) {
 	cp.seed(contentPaneModeBase64, "QUJD")
 	m.contentPane = cp
 
-	if m.contentPane.Mode().CopyLabel() != "Base64" {
-		t.Fatalf("expected CopyLabel 'Base64', got %q", m.contentPane.Mode().CopyLabel())
+	if m.contentPane.CopyLabel() != "Base64" {
+		t.Fatalf("expected CopyLabel 'Base64', got %q", m.contentPane.CopyLabel())
 	}
 }
 

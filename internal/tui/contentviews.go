@@ -206,18 +206,16 @@ func (cp *contentPane) selectFile(in viewInputs, preload bool) tea.Cmd {
 
 // cycle shows the next or previous view the file offers, loading it if needed.
 func (cp *contentPane) cycle(next bool, in viewInputs) tea.Cmd {
-	var modes []contentPaneMode
-	for mode := range contentPaneModeCount {
-		if cp.offers(mode, in) {
-			modes = append(modes, mode)
-		}
-	}
-	step := 1
+	step := contentPaneMode.Next
 	if !next {
-		step = len(modes) - 1
+		step = contentPaneMode.Prev
 	}
-	at := max(0, slices.Index(modes, cp.mode))
-	cp.SetMode(modes[(at+step)%len(modes)])
+	// Every file offers Content, so this ends.
+	to := step(cp.mode)
+	for !cp.offers(to, in) {
+		to = step(to)
+	}
+	cp.SetMode(to)
 
 	mode := cp.mode.loadedBy()
 	if s := cp.views[mode].status; s == viewReady || s == viewLoading {

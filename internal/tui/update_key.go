@@ -149,7 +149,7 @@ func (m Model) updateKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 		case PaneContent:
 			if m.selectedFile != "" && m.contentPane.CanCopy() {
-				label := m.contentPane.Mode().CopyLabel()
+				label := m.contentPane.CopyLabel()
 				return m, m.copyToClipboardCmd(m.contentPane.CopyText(), label)
 			}
 		}
