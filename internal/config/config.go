@@ -3,6 +3,7 @@ package config
 import (
 	"bufio"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -87,202 +88,126 @@ func Load() (Config, error) {
 		return cfg, err
 	}
 
-	patch, err := parseYAMLSubset(data)
+	parsed, err := parseYAMLSubset(data)
 	if err != nil {
 		return cfg, fmt.Errorf("parse %s: %w", path, err)
 	}
-
-	if patch.CertsDir != "" {
-		cfg.CertsDir = patch.CertsDir
-	}
-	if patch.LocalCADirs != nil {
-		cfg.LocalCADirs = patch.LocalCADirs
-	}
-	if patch.OneLineWrapWidth != 0 {
-		cfg.OneLineWrapWidth = patch.OneLineWrapWidth
-	}
-	if patch.FilePaneWidthPct != 0 {
-		cfg.FilePaneWidthPct = patch.FilePaneWidthPct
-	}
-	if patch.SummaryPanePct != 0 {
-		cfg.SummaryPanePct = patch.SummaryPanePct
-	}
-	if patch.Keys.NextView != "" {
-		cfg.Keys.NextView = patch.Keys.NextView
-	}
-	if patch.Keys.PrevView != "" {
-		cfg.Keys.PrevView = patch.Keys.PrevView
-	}
-	if patch.Keys.Copy != "" {
-		cfg.Keys.Copy = patch.Keys.Copy
-	}
-	if patch.Keys.ResizeFileLess != "" {
-		cfg.Keys.ResizeFileLess = patch.Keys.ResizeFileLess
-	}
-	if patch.Keys.ResizeFileMore != "" {
-		cfg.Keys.ResizeFileMore = patch.Keys.ResizeFileMore
-	}
-	if patch.Keys.ResizeSummaryLess != "" {
-		cfg.Keys.ResizeSummaryLess = patch.Keys.ResizeSummaryLess
-	}
-	if patch.Keys.ResizeSummaryMore != "" {
-		cfg.Keys.ResizeSummaryMore = patch.Keys.ResizeSummaryMore
-	}
-	if patch.autoMatchSet {
-		cfg.AutoMatchKey = patch.AutoMatchKey
-	}
-	if patch.eagerViewsSet {
-		cfg.EagerViews = patch.EagerViews
-	}
-	if patch.Theme != "" {
-		cfg.Theme = patch.Theme
-	}
-	if patch.FocusIndicator != "" {
-		cfg.FocusIndicator = patch.FocusIndicator
-	}
-
-	return cfg, nil
+	return parsed, nil
 }
 
-type partialConfig struct {
-	CertsDir         string
-	LocalCADirs      []string
-	AutoMatchKey     bool
-	EagerViews       bool
-	OneLineWrapWidth int
-	FilePaneWidthPct int
-	SummaryPanePct   int
-	Theme            string
-	FocusIndicator   string
-	Keys             KeysConfig
-	autoMatchSet     bool
-	eagerViewsSet    bool
+// setting stores one value from the file. An empty string, or 0 for a number,
+// means the default.
+type setting func(cfg *Config, name, value string) error
+
+// settings has a row for each top-level key.
+var settings = map[string]setting{
+	"certs_dir":               text(func(c *Config) *string { return &c.CertsDir }),
+	"theme":                   text(func(c *Config) *string { return &c.Theme }),
+	"focus_indicator":         text(func(c *Config) *string { return &c.FocusIndicator }),
+	"auto_match_key":          boolean(func(c *Config) *bool { return &c.AutoMatchKey }),
+	"eager_views":             boolean(func(c *Config) *bool { return &c.EagerViews }),
+	"one_line_wrap_width":     number(0, math.MaxInt, "a non-negative int", func(c *Config) *int { return &c.OneLineWrapWidth }),
+	"file_pane_width_pct":     number(5, 95, "int 5..95", func(c *Config) *int { return &c.FilePaneWidthPct }),
+	"summary_pane_height_pct": number(5, 95, "int 5..95", func(c *Config) *int { return &c.SummaryPanePct }),
+	"local_ca_dirs": func(c *Config, _, value string) error { // comma-separated
+		for _, dir := range strings.Split(value, ",") {
+			if dir = strings.TrimSpace(dir); dir != "" {
+				c.LocalCADirs = append(c.LocalCADirs, dir)
+			}
+		}
+		return nil
+	},
 }
 
-// parseYAMLSubset parses a very small subset of YAML:
+// keySettings has a row for each key of the "keys:" map.
+var keySettings = map[string]setting{
+	"next_view":           text(func(c *Config) *string { return &c.Keys.NextView }),
+	"prev_view":           text(func(c *Config) *string { return &c.Keys.PrevView }),
+	"copy":                text(func(c *Config) *string { return &c.Keys.Copy }),
+	"resize_file_less":    text(func(c *Config) *string { return &c.Keys.ResizeFileLess }),
+	"resize_file_more":    text(func(c *Config) *string { return &c.Keys.ResizeFileMore }),
+	"resize_summary_less": text(func(c *Config) *string { return &c.Keys.ResizeSummaryLess }),
+	"resize_summary_more": text(func(c *Config) *string { return &c.Keys.ResizeSummaryMore }),
+}
+
+func text(field func(*Config) *string) setting {
+	return func(cfg *Config, _, value string) error {
+		if value == "" {
+			def := Default()
+			value = *field(&def)
+		}
+		*field(cfg) = value
+		return nil
+	}
+}
+
+func boolean(field func(*Config) *bool) setting {
+	return func(cfg *Config, name, value string) error {
+		b, ok := parseBool(value)
+		if !ok {
+			return fmt.Errorf("%s must be boolean, got %q", name, value)
+		}
+		*field(cfg) = b
+		return nil
+	}
+}
+
+func number(lo, hi int, want string, field func(*Config) *int) setting {
+	return func(cfg *Config, name, value string) error {
+		n, err := strconv.Atoi(value)
+		if err != nil || n < lo || n > hi {
+			return fmt.Errorf("%s must be %s, got %q", name, want, value)
+		}
+		if n == 0 {
+			def := Default()
+			n = *field(&def)
+		}
+		*field(cfg) = n
+		return nil
+	}
+}
+
+// parseYAMLSubset parses a very small subset of YAML over the defaults:
 // - top-level `key: value`
 // - one nested map: `keys:` with indented `next_view: n` etc.
 // - comments with '#'
-func parseYAMLSubset(data []byte) (partialConfig, error) {
-	var out partialConfig
-
-	sc := bufio.NewScanner(strings.NewReader(string(data)))
+// Keys it does not know are ignored.
+func parseYAMLSubset(data []byte) (Config, error) {
+	cfg := Default()
 	section := ""
 
+	sc := bufio.NewScanner(strings.NewReader(string(data)))
 	for sc.Scan() {
-		line := sc.Text()
-		if i := strings.IndexByte(line, '#'); i >= 0 {
-			line = line[:i]
-		}
-		if strings.TrimSpace(line) == "" {
+		line, _, _ := strings.Cut(sc.Text(), "#")
+		trim := strings.TrimSpace(line)
+		if trim == "" {
 			continue
 		}
 
-		indent := countLeadingSpaces(line)
-		trim := strings.TrimSpace(line)
-
-		// Section headers: `keys:`
-		if strings.HasSuffix(trim, ":") && !strings.Contains(trim[:len(trim)-1], " ") {
-			name := strings.TrimSuffix(trim, ":")
-			if indent == 0 {
+		if countLeadingSpaces(line) == 0 {
+			section = ""
+			// Section headers: `keys:`
+			if name, isHeader := strings.CutSuffix(trim, ":"); isHeader && !strings.Contains(name, " ") {
 				section = name
 				continue
 			}
 		}
 
-		// Leave section when indentation resets.
-		if indent == 0 {
-			section = ""
-		}
-
-		k, v, ok := splitKV(trim)
+		name, value, ok := splitKV(trim)
 		if !ok {
-			return out, fmt.Errorf("invalid line: %q", sc.Text())
+			return cfg, fmt.Errorf("invalid line: %q", sc.Text())
 		}
-		v = unquote(strings.TrimSpace(v))
-
+		known := settings
 		if section == "keys" {
-			switch k {
-			case "next_view":
-				out.Keys.NextView = v
-			case "prev_view":
-				out.Keys.PrevView = v
-			case "copy":
-				out.Keys.Copy = v
-			case "resize_file_less":
-				out.Keys.ResizeFileLess = v
-			case "resize_file_more":
-				out.Keys.ResizeFileMore = v
-			case "resize_summary_less":
-				out.Keys.ResizeSummaryLess = v
-			case "resize_summary_more":
-				out.Keys.ResizeSummaryMore = v
-			}
-			continue
+			known = keySettings
 		}
-
-		switch k {
-		case "certs_dir":
-			out.CertsDir = v
-		case "local_ca_dirs":
-			// Comma-separated list of directories
-			for _, d := range strings.Split(v, ",") {
-				d = strings.TrimSpace(d)
-				if d != "" {
-					out.LocalCADirs = append(out.LocalCADirs, d)
-				}
+		if set, ok := known[name]; ok {
+			if err := set(&cfg, name, unquote(strings.TrimSpace(value))); err != nil {
+				return cfg, err
 			}
-		case "auto_match_key":
-			b, ok := parseBool(v)
-			if !ok {
-				return out, fmt.Errorf("auto_match_key must be boolean, got %q", v)
-			}
-			out.AutoMatchKey = b
-			out.autoMatchSet = true
-		case "eager_views":
-			b, ok := parseBool(v)
-			if !ok {
-				return out, fmt.Errorf("eager_views must be boolean, got %q", v)
-			}
-			out.EagerViews = b
-			out.eagerViewsSet = true
-		case "one_line_wrap_width":
-			n, err := strconv.Atoi(v)
-			if err != nil || n < 0 {
-				return out, fmt.Errorf("one_line_wrap_width must be a non-negative int, got %q", v)
-			}
-			out.OneLineWrapWidth = n
-		case "file_pane_width_pct":
-			n, err := strconv.Atoi(v)
-			if err != nil || n < 5 || n > 95 {
-				return out, fmt.Errorf("file_pane_width_pct must be int 5..95, got %q", v)
-			}
-			out.FilePaneWidthPct = n
-		case "summary_pane_height_pct":
-			n, err := strconv.Atoi(v)
-			if err != nil || n < 5 || n > 95 {
-				return out, fmt.Errorf("summary_pane_height_pct must be int 5..95, got %q", v)
-			}
-			out.SummaryPanePct = n
-		case "theme":
-			out.Theme = v
-		case "focus_indicator":
-			out.FocusIndicator = v
 		}
 	}
-	if err := sc.Err(); err != nil {
-		return out, err
-	}
-
-	// Defaults within partial config: only apply boolean if set.
-	if !out.autoMatchSet {
-		out.AutoMatchKey = Default().AutoMatchKey
-	}
-	if !out.eagerViewsSet {
-		out.EagerViews = Default().EagerViews
-	}
-
-	return out, nil
+	return cfg, sc.Err()
 }
 
 func splitKV(s string) (key, val string, ok bool) {

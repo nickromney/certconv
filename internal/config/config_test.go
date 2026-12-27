@@ -24,11 +24,11 @@ keys:
 	if got.CertsDir != "/tmp/certs" {
 		t.Fatalf("certs_dir: got %q", got.CertsDir)
 	}
-	if got.AutoMatchKey != false || !got.autoMatchSet {
-		t.Fatalf("auto_match_key: got %v set=%v", got.AutoMatchKey, got.autoMatchSet)
+	if got.AutoMatchKey != false {
+		t.Fatalf("auto_match_key: got %v", got.AutoMatchKey)
 	}
-	if got.EagerViews != false || !got.eagerViewsSet {
-		t.Fatalf("eager_views: got %v set=%v", got.EagerViews, got.eagerViewsSet)
+	if got.EagerViews != false {
+		t.Fatalf("eager_views: got %v", got.EagerViews)
 	}
 	if got.OneLineWrapWidth != 80 {
 		t.Fatalf("one_line_wrap_width: got %d", got.OneLineWrapWidth)
@@ -47,14 +47,8 @@ func TestParseYAMLSubset_DefaultsAutoMatchWhenUnset(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parseYAMLSubset error: %v", err)
 	}
-	if got.autoMatchSet {
-		t.Fatalf("expected autoMatchSet false")
-	}
 	if got.AutoMatchKey != Default().AutoMatchKey {
 		t.Fatalf("expected AutoMatchKey default %v, got %v", Default().AutoMatchKey, got.AutoMatchKey)
-	}
-	if got.eagerViewsSet {
-		t.Fatalf("expected eagerViewsSet false")
 	}
 	if got.EagerViews != Default().EagerViews {
 		t.Fatalf("expected EagerViews default %v, got %v", Default().EagerViews, got.EagerViews)
