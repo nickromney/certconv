@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/nickromney/certconv/test/testutil"
@@ -43,5 +44,20 @@ func TestEveryBuildUsesTheSameGoPatch(t *testing.T) {
 	}
 	if len(found) > 1 {
 		t.Errorf("builds use different Go versions: %v", found)
+	}
+}
+
+// A tag can be moved to other code after it was reviewed. The release workflow
+// can write to the repository, so it names each action by commit.
+func TestReleaseWorkflowPinsActionsByCommit(t *testing.T) {
+	uses := regexp.MustCompile(`(?m)^\s*(?:- )?uses:\s*(.+)$`).FindAllStringSubmatch(repoFile(t, ".github", "workflows", "release.yml"), -1)
+	if len(uses) == 0 {
+		t.Fatal("found no actions in the release workflow")
+	}
+	pinned := regexp.MustCompile(`^[\w.-]+/[\w./-]+@[0-9a-f]{40}\s+# v\d+\.\d+(\.\d+)?$`)
+	for _, m := range uses {
+		if !pinned.MatchString(strings.TrimSpace(m[1])) {
+			t.Errorf("%q is not pinned as owner/name@<40-digit commit> # vX.Y.Z", m[1])
+		}
 	}
 }
