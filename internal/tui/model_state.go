@@ -18,6 +18,15 @@ func (m Model) pfxPassword(path string) string {
 	return m.pfxPasswords[path]
 }
 
+func (m Model) viewInputs(path string, ft cert.FileType) viewInputs {
+	pw, known := m.pfxPasswords[path]
+	return viewInputs{
+		ctx: m.ctx(), engine: m.engine, path: path, fileType: ft,
+		password: pw, passwordKnown: known, emptyRejected: m.pfxEmptyRejected[path],
+		keyPath: strings.TrimSpace(m.autoMatchedKeyPath), wrapWidth: m.contentPane.wrapWidth,
+	}
+}
+
 func (m Model) ctx() context.Context {
 	if m.loadCtx != nil {
 		return m.loadCtx

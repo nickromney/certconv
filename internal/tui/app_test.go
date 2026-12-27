@@ -301,12 +301,12 @@ func TestUpdateKey_ZoomTogglesAndFocusesContent(t *testing.T) {
 
 func TestUpdateKey_CycleContentPane_NextAndPrev(t *testing.T) {
 	cp := newContentPane(64)
-	cp.SetDetails("DETAILS")
-	cp.SetParsed("PARSED")
-	cp.SetModulus("MOD")
-	cp.SetOneLine("ONE")
-	cp.SetBase64("B64")
-	cp.SetDERBase64("DERB64")
+	cp.seed(contentPaneModeDetails, "DETAILS")
+	cp.seed(contentPaneModeParsed, "PARSED")
+	cp.seed(contentPaneModeModulus, "MOD")
+	cp.seed(contentPaneModeOneLine, "ONE")
+	cp.seed(contentPaneModeBase64, "B64")
+	cp.seed(contentPaneModeDERBase64, "DERB64")
 
 	m := Model{
 		selectedFile: "x.pem",
@@ -758,7 +758,7 @@ func TestOpenSSLCommandForContentMode_DERBase64_FileTypeDER_UsesPOSIXInputRedire
 	p := filepath.Join(t.TempDir(), "cert.der")
 	m := Model{}
 
-	got, err := m.opensslCommandForContentMode(p, cert.FileTypeDER, contentPaneModeDERBase64)
+	got, err := contentViews[contentPaneModeDERBase64].command(m.viewInputs(p, cert.FileTypeDER))
 	if err != nil {
 		t.Fatalf("expected no error, got %v", err)
 	}
@@ -1142,9 +1142,9 @@ func TestUpdateKey_CopyFromPaneContent_UsesViewLabel(t *testing.T) {
 	t.Setenv("PATH", "")
 
 	cp := newContentPane(64)
-	cp.SetContent("example.pem", "-----BEGIN CERTIFICATE-----")
+	cp.seed(contentPaneModeContent, "-----BEGIN CERTIFICATE-----")
 	cp.SetMode(contentPaneModeDetails)
-	cp.SetDetails("Certificate:\n    Data:\n        Version: 3")
+	cp.seed(contentPaneModeDetails, "Certificate:\n    Data:\n        Version: 3")
 
 	m := Model{
 		focused:      PaneContent,
@@ -1160,7 +1160,7 @@ func TestUpdateKey_CopyFromPaneContent_UsesViewLabel(t *testing.T) {
 
 	// Switch to base64 mode and verify different label would be used.
 	cp.SetMode(contentPaneModeBase64)
-	cp.SetBase64("QUJD")
+	cp.seed(contentPaneModeBase64, "QUJD")
 	m.contentPane = cp
 
 	if m.contentPane.Mode().CopyLabel() != "Base64" {
@@ -1181,27 +1181,19 @@ func TestInfoPane_CopyText_NilSummary_ReturnsEmpty(t *testing.T) {
 
 func TestUpdateIgnoresStaleContentMsgs(t *testing.T) {
 	cp := newContentPane(64)
-	cp.SetLoading()
-
-	m := Model{
-		selectedFile: "/tmp/a",
-		contentPane:  cp,
+	stale := []contentPaneMode{contentPaneModeContent, contentPaneModeOneLine, contentPaneModeBase64}
+	for _, mode := range stale {
+		_ = cp.start(mode, viewInputs{path: "/tmp/b"})
 	}
+	_ = cp.selectFile(viewInputs{path: "/tmp/a"}, false)
+	m := Model{selectedFile: "/tmp/a", contentPane: cp}
 
-	// Stale content shouldn't replace current view.
-	m.updateFileContent(FileContentMsg{Path: "/tmp/b", Content: "nope"})
-	if strings.Contains(m.contentPane.CopyText(), "nope") {
-		t.Fatalf("expected stale FileContentMsg to be ignored")
-	}
-
-	m.updateContentOneLine(ContentOneLineMsg{Path: "/tmp/b", Text: "nope"})
-	if m.contentPane.oneLineText == "nope" {
-		t.Fatalf("expected stale ContentOneLineMsg to be ignored")
-	}
-
-	m.updateContentBase64(ContentBase64Msg{Path: "/tmp/b", Text: "nope"})
-	if m.contentPane.base64Text == "nope" {
-		t.Fatalf("expected stale ContentBase64Msg to be ignored")
+	// Results for the previous file shouldn't replace the current view.
+	for i, mode := range stale {
+		m.updateViewLoaded(viewLoadedMsg{view: mode, load: i + 1, body: viewBody{text: "nope"}})
+		if m.contentPane.views[mode].body.text == "nope" {
+			t.Fatalf("expected stale %s result to be ignored", mode.Title())
+		}
 	}
 }
 
@@ -1256,7 +1248,7 @@ func TestZoomContentPane_RendersWithoutGrid(t *testing.T) {
 		helpPane:    newHelpPane(),
 	}
 	m.layoutPanes()
-	m.contentPane.SetContent("example.pem", "-----BEGIN CERTIFICATE-----\nABC\n")
+	m.contentPane.seed(contentPaneModeContent, "-----BEGIN CERTIFICATE-----\nABC\n")
 
 	v := m.renderPanes()
 	if strings.Contains(v, "[1]-Files-") {
@@ -1281,7 +1273,8 @@ func TestZoomContentPane_UsesFocusIndicatorMode(t *testing.T) {
 		helpPane:           newHelpPane(),
 	}
 	m.layoutPanes()
-	m.contentPane.SetContent("example.pem", "-----BEGIN CERTIFICATE-----\nABC\n")
+	m.contentPane.fileName = "example.pem"
+	m.contentPane.seed(contentPaneModeContent, "-----BEGIN CERTIFICATE-----\nABC\n")
 
 	v := m.renderPanes()
 	if !strings.Contains(v, "[3*]-Content [example.pem]-  (z to unzoom)") {
@@ -1300,7 +1293,7 @@ func TestCycleContentPane_DetailsNoBagDoesNotReloadIfCached(t *testing.T) {
 		selectedFile: "dummy",
 		contentPane:  newContentPane(64),
 	}
-	m.contentPane.SetDetails("Bag Attributes\nfriendlyName: x\n-----BEGIN CERTIFICATE-----\nAAA\n")
+	m.contentPane.seed(contentPaneModeDetails, "Bag Attributes\nfriendlyName: x\n-----BEGIN CERTIFICATE-----\nAAA\n")
 	m.contentPane.SetMode(contentPaneModeDetails)
 
 	nextModel, cmd := m.cycleContentPane(true)
@@ -1338,10 +1331,10 @@ func TestCopyStatusClearsOnViewCycle(t *testing.T) {
 
 func TestUpdateKey_ContentPane_HL_CycleViews(t *testing.T) {
 	cp := newContentPane(64)
-	cp.SetContent("x", "content")
-	cp.SetDetails("details")
-	cp.SetOneLineWithMeta("one", false)
-	cp.SetBase64("b64")
+	cp.seed(contentPaneModeContent, "content")
+	cp.seed(contentPaneModeDetails, "details")
+	cp.seed(contentPaneModeOneLine, "one")
+	cp.seed(contentPaneModeBase64, "b64")
 	cp.SetMode(contentPaneModeDetails)
 
 	m := Model{
@@ -1382,7 +1375,7 @@ func TestCycleContentPane_SkipsDetailsNoBagWhenUnchanged(t *testing.T) {
 		selectedFile: "dummy",
 		contentPane:  newContentPane(64),
 	}
-	m.contentPane.SetDetails("details")
+	m.contentPane.seed(contentPaneModeDetails, "details")
 	m.contentPane.SetMode(contentPaneModeDetails)
 
 	nextModel, cmd := m.cycleContentPane(true)

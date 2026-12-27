@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -30,29 +31,40 @@ func controlsIn(view string) []string {
 func TestViewedFileCannotSendControlSequencesToTheTerminal(t *testing.T) {
 	const hostile = "before\x1b]0;PWNED\x07 \x1b[31mred\x1b[2J \u009b31m \r over \x7f after"
 
-	for label, show := range map[string]func(cp *contentPane){
-		"content":         func(cp *contentPane) { cp.SetContent("x.pem", hostile) },
-		"content error":   func(cp *contentPane) { cp.SetContent("Error", hostile) },
-		"details":         func(cp *contentPane) { cp.SetMode(contentPaneModeDetails); cp.SetDetails(hostile) },
-		"details, no bag": func(cp *contentPane) { cp.SetMode(contentPaneModeDetailsNoBag); cp.SetDetails(hostile) },
+	shows := map[string]func(cp *contentPane){
+		"details, no bag": func(cp *contentPane) {
+			cp.SetMode(contentPaneModeDetailsNoBag)
+			cp.seed(contentPaneModeDetails, hostile)
+		},
 		"last action": func(cp *contentPane) {
 			cp.SetMode(contentPaneModeDetails)
-			cp.SetDetails("details")
+			cp.seed(contentPaneModeDetails, "details")
 			cp.SetLastAction(hostile, false)
 		},
 		"last action error": func(cp *contentPane) {
 			cp.SetMode(contentPaneModeDetails)
-			cp.SetDetails("details")
+			cp.seed(contentPaneModeDetails, "details")
 			cp.SetLastAction(hostile, true)
 		},
-		"parsed":       func(cp *contentPane) { cp.SetMode(contentPaneModeParsed); cp.SetParsed(hostile) },
-		"parsed error": func(cp *contentPane) { cp.SetMode(contentPaneModeParsed); cp.SetParsedError(hostile) },
-		"one line":     func(cp *contentPane) { cp.SetMode(contentPaneModeOneLine); cp.SetOneLine(hostile) },
 		"one line, wrapped": func(cp *contentPane) {
 			cp.SetMode(contentPaneModeOneLine)
-			cp.SetOneLineWithMeta(hostile, true)
+			cp.seed(contentPaneModeOneLine, hostile)
+			cp.views[contentPaneModeOneLine].body.note = "wrapped"
+			cp.refreshViewport(true)
 		},
-	} {
+	}
+	for mode := range contentPaneModeCount {
+		if mode.loadedBy() != mode {
+			continue
+		}
+		shows[mode.Title()] = func(cp *contentPane) { cp.SetMode(mode); cp.seed(mode, hostile) }
+		shows[mode.Title()+" error"] = func(cp *contentPane) {
+			cp.SetMode(mode)
+			_ = cp.start(mode, viewInputs{})
+			cp.finish(viewLoadedMsg{view: mode, load: cp.loads, err: errors.New(hostile)})
+		}
+	}
+	for label, show := range shows {
 		t.Run(label, func(t *testing.T) {
 			cp := newContentPane(64)
 			cp.SetSize(200, 20)
@@ -89,10 +101,13 @@ func TestViewedFileCannotSendControlSequencesToTheTerminal(t *testing.T) {
 		if err := os.WriteFile(path, []byte(hostile+"\x9b2J"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		msg := Model{}.loadFileContent(path)().(FileContentMsg)
+		body, err := loadRawView(viewInputs{path: path})
+		if err != nil {
+			t.Fatal(err)
+		}
 		cp := newContentPane(64)
 		cp.SetSize(200, 20)
-		cp.SetContent("x.pem", msg.Content)
+		cp.seed(contentPaneModeContent, body.text)
 		view := cp.View(true)
 		if got := controlsIn(view); len(got) != 0 || strings.Contains(view, "\x9b2J") {
 			t.Errorf("control characters %q reach the terminal:\n%q", got, view)
@@ -105,7 +120,7 @@ func TestViewedFileCannotSendControlSequencesToTheTerminal(t *testing.T) {
 	t.Run("ordinary text is shown as it is", func(t *testing.T) {
 		cp := newContentPane(64)
 		cp.SetSize(80, 5)
-		cp.SetContent("x.pem", "CN=Zoë\r\n\tindented\r\n")
+		cp.seed(contentPaneModeContent, "CN=Zoë\r\n\tindented\r\n")
 		view := cp.View(true)
 		if !strings.Contains(view, "CN=Zoë") || !strings.Contains(view, "    indented") || strings.Contains(view, "\ufffd") {
 			t.Errorf("got %q", view)

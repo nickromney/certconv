@@ -148,13 +148,8 @@ func (m Model) processInputResult(action, value string) (tea.Model, tea.Cmd) {
 		}
 		m.pfxPasswords[path] = value
 
-		cmds := []tea.Cmd{m.loadCertSummary(path)}
-		switch m.contentPane.Mode() {
-		case contentPaneModeDetails, contentPaneModeDetailsNoBag:
-			m.contentPane.SetLoading()
-			cmds = append(cmds, m.loadContentDetails(path))
-		}
-		return m, tea.Batch(cmds...)
+		load := m.contentPane.invalidate(needsPassword, m.viewInputs(path, m.selectedType))
+		return m, tea.Batch(m.loadCertSummary(path), load)
 
 	case "verify":
 		caPath := resolveInDir(value)

@@ -23,7 +23,7 @@ func TestContentPaneMode_CycleWraps(t *testing.T) {
 
 func TestContentPane_DetailsNoBagStrips(t *testing.T) {
 	cp := newContentPane(64)
-	cp.SetDetails("Bag Attributes\nfriendlyName: x\n-----BEGIN CERTIFICATE-----\nAAA\n")
+	cp.seed(contentPaneModeDetails, "Bag Attributes\nfriendlyName: x\n-----BEGIN CERTIFICATE-----\nAAA\n")
 	cp.SetMode(contentPaneModeDetailsNoBag)
 
 	got := cp.CopyText()
@@ -37,7 +37,7 @@ func TestContentPane_DetailsNoBagStrips(t *testing.T) {
 
 func TestContentPane_CopyIncludesLastAction(t *testing.T) {
 	cp := newContentPane(64)
-	cp.SetDetails("details-here")
+	cp.seed(contentPaneModeDetails, "details-here")
 	cp.SetLastAction("action-output", false)
 	cp.SetMode(contentPaneModeDetails)
 
@@ -49,7 +49,7 @@ func TestContentPane_CopyIncludesLastAction(t *testing.T) {
 
 func TestContentPane_CanCopyRespectsModeAndLoading(t *testing.T) {
 	cp := newContentPane(64)
-	cp.SetContent("x", "hello")
+	cp.seed(contentPaneModeContent, "hello")
 	cp.SetMode(contentPaneModeContent)
 	if !cp.CanCopy() {
 		t.Fatalf("expected CanCopy in content mode")
@@ -59,12 +59,12 @@ func TestContentPane_CanCopyRespectsModeAndLoading(t *testing.T) {
 	if cp.CanCopy() {
 		t.Fatalf("expected CanCopy false when base64 not generated")
 	}
-	cp.SetBase64("abc")
+	cp.seed(contentPaneModeBase64, "abc")
 	if !cp.CanCopy() {
 		t.Fatalf("expected CanCopy true when base64 present")
 	}
 
-	cp.SetLoading()
+	_ = cp.start(contentPaneModeBase64, viewInputs{})
 	if cp.CanCopy() {
 		t.Fatalf("expected CanCopy false while loading")
 	}
@@ -74,7 +74,9 @@ func TestContentPane_OneLineAlreadySingleLine_WrapsDisplayButCopyStaysOneLine(t 
 	cp := newContentPane(64)
 	cp.SetSize(80, 10)
 	cp.SetMode(contentPaneModeOneLine)
-	cp.SetOneLineWithMeta("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdefghijklmnopqrstuvwxyz", true)
+	cp.seed(contentPaneModeOneLine, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdefghijklmnopqrstuvwxyz")
+	cp.views[contentPaneModeOneLine].body.note = "wrapped"
+	cp.refreshViewport(true)
 
 	// Display should be wrapped.
 	v := cp.View(true)
@@ -87,4 +89,10 @@ func TestContentPane_OneLineAlreadySingleLine_WrapsDisplayButCopyStaysOneLine(t 
 	if strings.Contains(c, "\n") {
 		t.Fatalf("expected CopyText to be single-line")
 	}
+}
+
+// seed puts text in a view as if it had been loaded.
+func (cp *contentPane) seed(mode contentPaneMode, text string) {
+	cp.views[mode] = viewState{status: viewReady, body: viewBody{text: text}}
+	cp.refreshViewport(true)
 }

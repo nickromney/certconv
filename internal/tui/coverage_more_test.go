@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -39,7 +40,7 @@ func TestContentPaneMode_Title(t *testing.T) {
 func TestContentPane_Update_ScrollKeys(t *testing.T) {
 	cp := newContentPane(64)
 	cp.SetSize(20, 3)
-	cp.SetContent("t", strings.Repeat("x\n", 50))
+	cp.seed(contentPaneModeContent, strings.Repeat("x\n", 50))
 	cp.SetMode(contentPaneModeContent)
 
 	if cp.Update(tea.KeyMsg{Type: tea.KeyDown}) != nil {
@@ -50,44 +51,21 @@ func TestContentPane_Update_ScrollKeys(t *testing.T) {
 	}
 }
 
-func TestContentPane_ErrorSetters(t *testing.T) {
+func TestContentPane_FailedLoads(t *testing.T) {
 	cp := newContentPane(64)
 	cp.SetSize(40, 5)
-
-	cp.SetMode(contentPaneModeParsed)
-	cp.SetParsedError("parse failed")
-	if cp.parsedErr == "" {
-		t.Fatalf("expected parsedErr set")
-	}
-
-	cp.SetMode(contentPaneModeModulus)
-	cp.SetModulusError("mod failed")
-	if cp.modulusErr == "" {
-		t.Fatalf("expected modulusErr set")
-	}
-
-	cp.SetMode(contentPaneModeOneLine)
-	cp.SetOneLineError("one failed")
-	if cp.oneLineErr == "" {
-		t.Fatalf("expected oneLineErr set")
-	}
-
-	cp.SetMode(contentPaneModeBase64)
-	cp.SetBase64Error("b64 failed")
-	if cp.base64Err == "" {
-		t.Fatalf("expected base64Err set")
-	}
-
-	cp.SetMode(contentPaneModeDERBase64)
-	cp.SetDERBase64Error("der failed")
-	if cp.derBase64Err == "" {
-		t.Fatalf("expected derBase64Err set")
-	}
-
-	cp.SetMode(contentPaneModePFXBase64)
-	cp.SetPFXBase64Error("pfx failed")
-	if cp.pfxBase64Err == "" {
-		t.Fatalf("expected pfxBase64Err set")
+	for mode := range contentPaneModeCount {
+		if mode.loadedBy() != mode {
+			continue
+		}
+		cp.SetMode(mode)
+		_ = cp.start(mode, viewInputs{})
+		if !cp.finish(viewLoadedMsg{view: mode, load: cp.loads, err: errors.New("load failed")}) {
+			t.Fatalf("expected %s result accepted", mode.Title())
+		}
+		if !strings.Contains(cp.View(false), "load failed") {
+			t.Fatalf("expected %s to show its error", mode.Title())
+		}
 	}
 }
 
@@ -196,15 +174,15 @@ func TestUpdate_AutoKeyMatch_TriggersPFXPreview(t *testing.T) {
 		t.Fatalf("expected autoMatchedKeyPath set, got %q", m.autoMatchedKeyPath)
 	}
 
-	// Execute cmd -> ContentPFXBase64Msg then feed through Update.
+	// Execute cmd -> viewLoadedMsg then feed through Update.
 	msg := cmd()
-	cpfx, ok := msg.(ContentPFXBase64Msg)
-	if !ok {
-		t.Fatalf("expected ContentPFXBase64Msg, got %T", msg)
+	cpfx, ok := msg.(viewLoadedMsg)
+	if !ok || cpfx.view != contentPaneModePFXBase64 {
+		t.Fatalf("expected the PFX view loaded, got %T", msg)
 	}
 	next, _ = m.Update(cpfx)
 	m = next.(Model)
-	if strings.TrimSpace(m.contentPane.pfxBase64Text) == "" {
+	if strings.TrimSpace(m.contentPane.views[contentPaneModePFXBase64].body.text) == "" {
 		t.Fatalf("expected pfx base64 populated")
 	}
 }
@@ -220,37 +198,13 @@ func TestLoadDerivedDERBase64_AndLoadContentParsed_AndLoadContentModulus(t *test
 		infoPane:     newInfoPane(),
 	}
 
-	// DER base64 preview.
-	derMsg, ok := m.loadDerivedDERBase64(pair.CertPath)().(ContentDERBase64Msg)
-	if !ok {
-		t.Fatalf("expected ContentDERBase64Msg")
-	}
-	next, _ := m.Update(derMsg)
-	m = next.(Model)
-	if strings.TrimSpace(m.contentPane.derBase64Text) == "" {
-		t.Fatalf("expected der base64 populated")
-	}
-
-	// Parsed view (pure Go parse of PEM cert).
-	parsedMsg, ok := m.loadContentParsed(pair.CertPath)().(ContentParsedMsg)
-	if !ok {
-		t.Fatalf("expected ContentParsedMsg")
-	}
-	next, _ = m.Update(parsedMsg)
-	m = next.(Model)
-	if strings.TrimSpace(m.contentPane.parsedText) == "" {
-		t.Fatalf("expected parsed text populated")
-	}
-
-	// Modulus view (uses fake exec).
-	modMsg, ok := m.loadContentModulus(pair.CertPath)().(ContentModulusMsg)
-	if !ok {
-		t.Fatalf("expected ContentModulusMsg")
-	}
-	next, _ = m.Update(modMsg)
-	m = next.(Model)
-	if strings.TrimSpace(m.contentPane.modulusText) == "" {
-		t.Fatalf("expected modulus populated")
+	for _, mode := range []contentPaneMode{contentPaneModeDERBase64, contentPaneModeParsed, contentPaneModeModulus} {
+		load := m.contentPane.start(mode, m.viewInputs(m.selectedFile, m.selectedType))
+		next, _ := m.Update(load())
+		m = next.(Model)
+		if strings.TrimSpace(m.contentPane.views[mode].body.text) == "" {
+			t.Fatalf("expected %s populated", mode.Title())
+		}
 	}
 }
 
@@ -284,14 +238,11 @@ func TestLoadCertSummary_AndLoadContentDetails_PEM(t *testing.T) {
 		t.Fatalf("expected actions set")
 	}
 
-	// Details cmd -> Update(ContentDetailsMsg)
-	detailsMsg, ok := m.loadContentDetails(pair.CertPath)().(ContentDetailsMsg)
-	if !ok {
-		t.Fatalf("expected ContentDetailsMsg")
-	}
-	next, _ = m.Update(detailsMsg)
+	// Details cmd -> Update
+	load := m.contentPane.start(contentPaneModeDetails, m.viewInputs(pair.CertPath, m.selectedType))
+	next, _ = m.Update(load())
 	m = next.(Model)
-	if got := m.contentPane.detailsText; !strings.Contains(got, "Chain: 1 certificate") || !strings.Contains(got, "Certificate:") {
+	if got := m.contentPane.views[contentPaneModeDetails].body.text; !strings.Contains(got, "Chain: 1 certificate") || !strings.Contains(got, "Certificate:") {
 		t.Fatalf("expected chain+details prefix, got:\n%s", got)
 	}
 }
