@@ -214,6 +214,7 @@ func TestSummary_AsksOpenSSLOnlyWhenGoCannotAnswer(t *testing.T) {
 		write(t, dir, "root.der", root.cert.Raw),
 		write(t, dir, "root.key", root.keyPEM(t)),
 		write(t, dir, "notes.txt", []byte("notes!")),
+		write(t, dir, "octets.crt", []byte{0x04, 1, 'A'}), // DER, but no certificate starts like this
 	} {
 		rec := &recordingExecutor{}
 		if _, err := NewEngine(rec).Summary(ctx, path, ""); err != nil || len(rec.calls) != 0 {

@@ -89,8 +89,8 @@ func DetectType(path string) (FileType, error) {
 	}
 	// A DER file can hold a run of bytes too long to scan as a line, so this
 	// comes before a scanning error is reported.
-	if isDER, readErr := IsDEREncoded(path); readErr == nil && isDER {
-		if data, readErr := os.ReadFile(path); readErr == nil && holdsDERCertificate(ext, data) {
+	if isDER, _ := IsDEREncoded(path); isDER {
+		if data, _ := os.ReadFile(path); holdsDERCertificate(ext, data) {
 			return FileTypeDER, nil
 		}
 	}
@@ -122,7 +122,7 @@ func holdsDERCertificate(ext string, data []byte) bool {
 func isDERSequence(data []byte) bool {
 	var v asn1.RawValue
 	rest, err := asn1.Unmarshal(data, &v)
-	return err == nil && len(rest) == 0 && v.Class == asn1.ClassUniversal && v.Tag == asn1.TagSequence && v.IsCompound
+	return err == nil && len(rest) == 0 && data[0] == derSequenceTag
 }
 
 // DetectTypeFromNameAndBytes determines the type of a file from its contents,
@@ -220,6 +220,9 @@ func hasPublicKeyMarker(path string) bool {
 	return hasPublicKeyMarkerIn(f)
 }
 
+// derSequenceTag is the first byte of every DER certificate.
+const derSequenceTag = 0x30
+
 // IsDEREncoded checks if a file starts with the ASN.1 SEQUENCE tag (0x30).
 func IsDEREncoded(path string) (bool, error) {
 	f, err := os.Open(path)
@@ -233,5 +236,5 @@ func IsDEREncoded(path string) (bool, error) {
 	if _, err := f.Read(buf); err != nil {
 		return false, err
 	}
-	return buf[0] == 0x30, nil
+	return buf[0] == derSequenceTag, nil
 }
