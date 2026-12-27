@@ -5,6 +5,7 @@ import (
 	"encoding/pem"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -79,7 +80,9 @@ func TestAReadFailureSaysWhatOpenSSLSaid(t *testing.T) {
 		root.SetOut(&bytes.Buffer{})
 		root.SetErr(&bytes.Buffer{})
 		root.SetArgs(args)
-		if err := root.Execute(); err == nil || !strings.Contains(strings.ToLower(err.Error()), "certificate from") {
+		err := root.Execute()
+		// OpenSSL says "find or decode certificate", LibreSSL "load certificate".
+		if err == nil || !regexp.MustCompile("(decode|load) certificate").MatchString(err.Error()) {
 			t.Errorf("%s: got %v", args[0], err)
 		}
 	}
