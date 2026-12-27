@@ -36,9 +36,10 @@ func (e *Engine) x509OnPEM(ctx context.Context, pemData []byte, args ...string) 
 // reader keeps its own rule: the chain orderer fails on one, the TUI's chain
 // summary leaves it out, ParseCertBytes looks only at the first.
 type LoadedCert struct {
-	DER  []byte
-	Cert *x509.Certificate
-	Err  error
+	DER     []byte
+	Headers map[string]string // of the PEM block, usually none
+	Cert    *x509.Certificate
+	Err     error
 }
 
 func loadDER(der []byte) LoadedCert {
@@ -52,7 +53,11 @@ func PEMCerts(data []byte) []LoadedCert {
 	var certs []LoadedCert
 	for block, rest := pem.Decode(data); block != nil; block, rest = pem.Decode(rest) {
 		if der, ok := CertBlockDER(block); ok {
-			certs = append(certs, loadDER(der))
+			c := loadDER(der)
+			if block.Type == "CERTIFICATE" {
+				c.Headers = block.Headers
+			}
+			certs = append(certs, c)
 		}
 	}
 	return certs

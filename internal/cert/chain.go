@@ -61,7 +61,7 @@ func OrderChainFromPEM(data []byte) (*ChainResult, []byte, error) {
 			IsCA:         c.IsCA,
 			IsSelfSigned: c.Subject.String() == c.Issuer.String(),
 		})
-		if err := pem.Encode(&pemBuf, &pem.Block{Type: "CERTIFICATE", Bytes: c.Raw}); err != nil {
+		if err := pem.Encode(&pemBuf, &pem.Block{Type: "CERTIFICATE", Headers: loaded[idx].Headers, Bytes: c.Raw}); err != nil {
 			return nil, nil, fmt.Errorf("encode PEM: %w", err)
 		}
 	}
