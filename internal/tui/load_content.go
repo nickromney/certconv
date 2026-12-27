@@ -18,10 +18,11 @@ func loadRawView(in viewInputs) (viewBody, error) {
 		return viewBody{}, err
 	}
 
-	content := string(data)
+	content, whole := string(data), ""
 	// Truncate very large files
 	const maxDisplay = 10000
 	if len(content) > maxDisplay {
+		whole = content
 		content = content[:maxDisplay] + fmt.Sprintf("\n\n... (truncated, %d bytes total)", len(data))
 	}
 
@@ -34,10 +35,10 @@ func loadRawView(in viewInputs) (viewBody, error) {
 		}
 	}
 	if isBinary {
-		content = fmt.Sprintf("[Binary file, %d bytes]", len(data))
+		content, whole = fmt.Sprintf("[Binary file, %d bytes]", len(data)), ""
 	}
 
-	return viewBody{text: content}, nil
+	return viewBody{text: content, whole: whole}, nil
 }
 
 // loadCertSummary summarises the file for the info pane.

@@ -38,8 +38,9 @@ const (
 )
 
 // viewBody is a loaded view. With a note, the text is wrapped for display and
-// the note shown below it; copying always gives the text alone.
-type viewBody struct{ text, note string }
+// the note shown below it; copying gives the text alone, or whole if the text
+// shown is only part of it.
+type viewBody struct{ text, note, whole string }
 
 type viewSpec struct {
 	title     string

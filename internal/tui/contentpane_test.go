@@ -2,6 +2,8 @@ package tui
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -147,5 +149,26 @@ func TestCopy_AFailedViewGivesItsError(t *testing.T) {
 		if cp.CanCopy() {
 			t.Errorf("%s: can copy while loading", mode.Title())
 		}
+	}
+}
+
+// A long file is cut short on screen. Its copy is not.
+func TestCopy_ALongFileIsCopiedWhole(t *testing.T) {
+	data := strings.Repeat("0123456789abcdef\n", 1000)
+	path := filepath.Join(t.TempDir(), "bundle.pem")
+	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	body, err := loadRawView(viewInputs{path: path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cp := newContentPane(0)
+	cp.views[contentPaneModeContent] = viewState{status: viewReady, body: body}
+	if !strings.Contains(cp.viewText(), "truncated, 17000 bytes total") {
+		t.Error("the screen does not say the file is cut short")
+	}
+	if cp.CopyText() != data {
+		t.Errorf("copied %d bytes of %d", len(cp.CopyText()), len(data))
 	}
 }

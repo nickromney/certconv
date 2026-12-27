@@ -142,11 +142,15 @@ func (cp *contentPane) CanCopy() bool {
 	return st.status != viewLoading && strings.TrimSpace(cp.CopyText()) != ""
 }
 
-// CopyText gives what the pane shows: the view's text, or its error.
+// CopyText gives the view's text, whole even if it is cut short on screen, or
+// its error.
 func (cp *contentPane) CopyText() string {
 	st, text := cp.visible()
-	if st.status == viewFailed {
+	switch {
+	case st.status == viewFailed:
 		text = st.err.Error()
+	case st.body.whole != "":
+		text = st.body.whole
 	}
 	if contentViews[cp.mode].lastAction {
 		return cp.detailsCopyText(text)
