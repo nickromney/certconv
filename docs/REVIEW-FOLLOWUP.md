@@ -120,10 +120,8 @@ improvement. The file is now dominated by:
 
 Further extraction candidates (only if the file continues to grow):
 
-- **Content loaders:** The `loadFileContent`, `loadContentOneLine`,
-  `loadContentBase64`, `loadContentDetails`, `loadContentParsed`,
-  `loadContentModulus`, `loadDerivedDERBase64`, `loadDerivedPFXBase64`
-  functions (~200 lines) could move to a `loaders.go` file.
+- **Content loaders:** done. The nine per-view loaders are plain functions in
+  `load_content.go`, reached through the view table in `contentviews.go`.
 - **Layout math:** `paneLayout` and `layoutPanes` (~150 lines) could
   move to `layout.go` (which already exists for grid rendering).
 

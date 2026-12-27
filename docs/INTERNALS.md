@@ -266,10 +266,16 @@ messages.
 
 ### Message types
 
-Every async operation has a dedicated message type (`messages.go`):
-`FileContentMsg`, `CertSummaryMsg`, `ContentDetailsMsg`, etc. Each carries a
-`Path` field so stale results (from a file the user has already scrolled past)
-can be discarded with a simple path comparison at the top of every handler.
+The content pane's nine views share one message type, `viewLoadedMsg`. Each
+view is one row of `contentViews` (`contentviews.go`): which files offer it,
+what it is made from, how it loads. The pane numbers every load, so a result
+that arrives after its view was invalidated (another file, a password entered,
+a key matched) is dropped. `Model` calls `selectFile`, `cycle`, `invalidate`
+and `finish` and holds no per-view state.
+
+`CertSummaryMsg` and `AutoKeyMatchMsg` (`messages.go`) say which selection of
+the file they were loaded for; a summary also says which PFX password. A
+handler drops a result that is not for the current selection.
 
 ### Cancellation and debouncing
 
