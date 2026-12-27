@@ -177,7 +177,7 @@ func (p *fzfPanel) Update(msg tea.KeyMsg, listHeight int) tea.Cmd {
 
 // moveCursor moves the cursor for a movement key, and reports whether key is one.
 func (p *fzfPanel) moveCursor(key string, listHeight int) bool {
-	last := len(p.filter) - 1
+	last := max(0, len(p.filter)-1)
 	page := max(1, listHeight)
 
 	switch key {
@@ -198,7 +198,7 @@ func (p *fzfPanel) moveCursor(key string, listHeight int) bool {
 	case "g":
 		p.cursor = 0
 	case "G":
-		p.cursor = max(0, last)
+		p.cursor = last
 	default:
 		return false
 	}

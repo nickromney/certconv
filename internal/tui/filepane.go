@@ -141,7 +141,7 @@ func (fp *filePane) updateKey(key string) tea.Cmd {
 
 // moveCursor moves the cursor for a movement key, and reports whether key is one.
 func (fp *filePane) moveCursor(key string) bool {
-	last := len(fp.entries) - 1
+	last := max(0, len(fp.entries)-1)
 	halfPage, page := max(1, fp.height/2), max(1, fp.height)
 
 	switch key {
@@ -164,7 +164,7 @@ func (fp *filePane) moveCursor(key string) bool {
 	case "pgup":
 		fp.cursor = max(0, fp.cursor-page)
 	case "G":
-		fp.cursor = max(0, last)
+		fp.cursor = last
 	case "g":
 		fp.cursor = 0
 	default:
