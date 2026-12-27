@@ -20,8 +20,11 @@ func viaPEMFile(pemData []byte, fn func(path string) ([]byte, error)) ([]byte, e
 // x509OnPEM runs "openssl x509" over the first certificate in pemData.
 func (e *Engine) x509OnPEM(ctx context.Context, pemData []byte, args ...string) ([]byte, error) {
 	return viaPEMFile(pemData, func(path string) ([]byte, error) {
-		stdout, _, err := e.exec.Run(ctx, append([]string{"x509", "-in", path}, args...)...)
-		return stdout, err
+		stdout, stderr, err := e.exec.Run(ctx, append([]string{"x509", "-in", path}, args...)...)
+		if err != nil {
+			return nil, preferStderr(err, stderr)
+		}
+		return stdout, nil
 	})
 }
 

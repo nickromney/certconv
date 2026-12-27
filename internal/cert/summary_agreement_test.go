@@ -6,6 +6,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/base64"
 	"encoding/pem"
+	"errors"
 	"maps"
 	"math/big"
 	"os"
@@ -124,10 +125,10 @@ func TestSummary_InProcessAgreesWithOpenSSL(t *testing.T) {
 		{name: "root.p7b", data: p7b, inProcess: noAnswer, openssl: FileTypeP7B},
 
 		// The name and the content disagree. In process the content wins; the
-		// openssl side starts from DetectType, which trusts .der and .key.
-		{name: "der.crt", data: root.cert.Raw, inProcess: FileTypeDER, openssl: FileTypeUnknown},
+		// openssl side starts from DetectType, which trusts .key.
+		{name: "der.crt", data: root.cert.Raw, inProcess: FileTypeDER, openssl: FileTypeDER},
 		{name: "base64.txt", data: []byte("aGVsbG8gd29ybGQ=\n"), inProcess: FileTypeBase64, openssl: FileTypeUnknown},
-		{name: "pem.der", data: root.certPEM(), inProcess: FileTypeCert, openssl: noAnswer},
+		{name: "pem.der", data: root.certPEM(), inProcess: FileTypeCert, openssl: FileTypeCert},
 		{name: "junk.der", data: []byte("this is not a certificate!"), inProcess: FileTypeUnknown, openssl: noAnswer},
 		{name: "cert.key", data: root.certPEM(), inProcess: FileTypeCert, openssl: FileTypeKey},
 		{name: "ssh.key", data: sshPublic, inProcess: FileTypePublicKey, openssl: FileTypeKey},
@@ -207,7 +208,6 @@ func TestSummary_AsksOpenSSLOnlyWhenGoCannotAnswer(t *testing.T) {
 	k1, _ := pem.Decode([]byte(secp256k1Cert))
 	k1PEM := write(t, dir, "k1.pem", []byte(secp256k1Cert))
 	k1DER := write(t, dir, "k1.der", k1.Bytes)
-	junkDER := write(t, dir, "junk.der", []byte("this is not a certificate!"))
 
 	for _, path := range []string{
 		write(t, dir, "root.pem", root.certPEM()),
@@ -216,7 +216,7 @@ func TestSummary_AsksOpenSSLOnlyWhenGoCannotAnswer(t *testing.T) {
 		write(t, dir, "notes.txt", []byte("notes!")),
 	} {
 		rec := &recordingExecutor{}
-		if _, err := NewEngine(rec).SummaryTrustingName(ctx, path, ""); err != nil || len(rec.calls) != 0 {
+		if _, err := NewEngine(rec).Summary(ctx, path, ""); err != nil || len(rec.calls) != 0 {
 			t.Errorf("%s: %v after %d openssl runs", filepath.Base(path), err, len(rec.calls))
 		}
 	}
@@ -228,17 +228,28 @@ func TestSummary_AsksOpenSSLOnlyWhenGoCannotAnswer(t *testing.T) {
 		t.Errorf("k1.pem: got %+v, %v", s, err)
 	}
 
-	// The one kind of file on which the CLI and the TUI still differ.
-	for _, path := range []string{k1DER, junkDER} {
-		if s, err := eng.Summary(ctx, path, ""); err != nil || s.FileType != FileTypeUnknown {
-			t.Errorf("Summary of %s: got %+v, %v", filepath.Base(path), s, err)
+	// openssl is asked about DER that Go cannot parse, if it is named as a
+	// certificate. Whatever neither can read is unknown, and not an error.
+	for _, name := range []string{"k1.der", "k1.cer", "k1.crt"} {
+		path := write(t, dir, name, k1.Bytes)
+		if s, err := eng.Summary(ctx, path, ""); err != nil || s.FileType != FileTypeDER || !strings.HasSuffix(s.Subject, "k1") {
+			t.Errorf("%s: got %+v, %v", name, s, err)
 		}
 	}
-	if s, err := eng.SummaryTrustingName(ctx, k1DER, ""); err != nil || s.FileType != FileTypeDER || !strings.HasSuffix(s.Subject, "k1") {
-		t.Errorf("k1.der: got %+v, %v", s, err)
+	keyBlock, _ := pem.Decode(root.keyPEM(t))
+	for name, data := range map[string][]byte{
+		"junk.der": []byte("this is not a certificate!"),
+		"key.der":  keyBlock.Bytes,
+		"k1.bin":   k1.Bytes,
+	} {
+		if s, err := eng.Summary(ctx, write(t, dir, name, data), ""); err != nil || s.FileType != FileTypeUnknown {
+			t.Errorf("%s: got %+v, %v", name, s, err)
+		}
 	}
-	if s, err := eng.SummaryTrustingName(ctx, junkDER, ""); err == nil || s == nil || s.FileType != FileTypeDER || !strings.HasPrefix(err.Error(), "read der cert: ") {
-		t.Errorf("junk.der: got %+v, %v", s, err)
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := eng.Summary(cancelled, k1DER, ""); !errors.Is(err, context.Canceled) {
+		t.Errorf("cancelled: got %v", err)
 	}
 
 	// On an error the type is still reported, for the TUI to offer actions.

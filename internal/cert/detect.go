@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"bytes"
 	"crypto/x509"
+	"encoding/asn1"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -53,16 +55,15 @@ func extension(name string) string {
 // give different answers.
 
 // DetectType determines the type of the file at path, for running a command on
-// it. It trusts the name: a .der file is DER, unread, and a .key file is a key
-// unless its PEM markers say it is a public key or also holds a certificate.
-// Content without PEM markers is unknown.
+// it. PEM markers decide first, whatever the extension, except that a .key file
+// is a key unless its markers say it is a public key or also holds a
+// certificate. A certificate in DER is DER under any name. One that crypto/x509
+// cannot parse is still DER if the file is named .der, .cer or .crt, so that
+// openssl is asked. A .der file with neither is DER too, by name alone.
 func DetectType(path string) (FileType, error) {
 	ext := extension(path)
 	if ft, ok := typeByExtension[ext]; ok {
 		return ft, nil
-	}
-	if ext == ".der" {
-		return FileTypeDER, nil
 	}
 
 	found, err := scanFileMarkers(path)
@@ -78,22 +79,56 @@ func DetectType(path string) (FileType, error) {
 			return FileTypeKey, nil
 		}
 	}
-	if err != nil {
-		return FileTypeUnknown, err
+	if err == nil {
+		if ft := found.fileType(); ft != FileTypeUnknown {
+			return ft, nil
+		}
+		if isOpenSSHPublicKeyLine(ReadFirstNonEmptyLine(path)) {
+			return FileTypePublicKey, nil
+		}
 	}
-	if ft := found.fileType(); ft != FileTypeUnknown {
-		return ft, nil
+	// A DER file can hold a run of bytes too long to scan as a line, so this
+	// comes before a scanning error is reported.
+	if isDER, readErr := IsDEREncoded(path); readErr == nil && isDER {
+		if data, readErr := os.ReadFile(path); readErr == nil && holdsDERCertificate(ext, data) {
+			return FileTypeDER, nil
+		}
 	}
-	if isOpenSSHPublicKeyLine(ReadFirstNonEmptyLine(path)) {
-		return FileTypePublicKey, nil
+	if ext == ".der" && !isPathError(err) {
+		return FileTypeDER, nil
 	}
-	return FileTypeUnknown, nil
+	return FileTypeUnknown, err
+}
+
+// isPathError reports whether err came from opening or reading a file, and not
+// from what is in it.
+func isPathError(err error) bool {
+	var pathErr *os.PathError
+	return errors.As(err, &pathErr)
+}
+
+// holdsDERCertificate reports whether data is a certificate in DER. A file
+// named as a certificate counts if it is any one DER value, because crypto/x509
+// refuses some certificates that openssl reads.
+func holdsDERCertificate(ext string, data []byte) bool {
+	if ext == ".der" || ext == ".cer" || ext == ".crt" {
+		return isDERSequence(data)
+	}
+	_, err := x509.ParseCertificate(data)
+	return err == nil
+}
+
+// isDERSequence reports whether data is exactly one DER SEQUENCE.
+func isDERSequence(data []byte) bool {
+	var v asn1.RawValue
+	rest, err := asn1.Unmarshal(data, &v)
+	return err == nil && len(rest) == 0 && v.Class == asn1.ClassUniversal && v.Tag == asn1.TagSequence && v.IsCompound
 }
 
 // DetectTypeFromNameAndBytes determines the type of a file from its contents,
-// for describing it. It looks further than DetectType, for a bare DER
-// certificate and for Base64, and uses a .key name only as a last resort. The
-// name .der tells it nothing.
+// for describing it. It looks further than DetectType, for Base64, and uses a
+// .key name only as a last resort. The names .der, .cer and .crt tell it
+// nothing.
 func DetectTypeFromNameAndBytes(name string, data []byte) FileType {
 	ext := extension(name)
 	if ft, ok := typeByExtension[ext]; ok {

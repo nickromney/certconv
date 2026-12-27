@@ -170,22 +170,26 @@ that calls openssl checks stderr before falling back to the generic error.
 `detect.go` uses a two-pass strategy:
 
 1. **Extension dispatch** for unambiguous types: `.pfx`/`.p12`, `.pub`,
-   `.der`, `.b64`/`.base64`, `.p7b`/`.p7c`.
+   `.b64`/`.base64`, `.p7b`/`.p7c`.
 2. **Content scanning** for everything else: scans for PEM markers
    (`BEGIN CERTIFICATE`, `BEGIN ... PRIVATE KEY`). Files with both are
    `FileTypeCombined`. `.key` files get special treatment -- checked for
-   content first, defaulting to `FileTypeKey` on read error.
+   content first, defaulting to `FileTypeKey` on read error. With no marker, a
+   certificate in DER is recognised by parsing it, whatever the file is called.
 
 The same extensions, with those whose content decides (`.pem`, `.crt`, `.cer`,
-`.key`), are the ones `IsCertLikeName` accepts. The CLI directory listing, the
+`.der`, `.key`), are the ones `IsCertLikeName` accepts. The CLI directory listing, the
 TUI file pane and the picker all ask it which files to show.
 
 There are two detectors, sharing one marker scan. `DetectType` picks the
-command to run on a path and trusts the name: a `.der` file is DER and a `.key`
-file is a key. `DetectTypeFromNameAndBytes` describes a file, so it goes by the
-content first and also recognises bare DER and Base64. Verified by:
+command to run on a path and trusts two names: a `.key` file is a key, and a
+`.der`, `.cer` or `.crt` file holding DER that Go cannot parse is still sent to
+openssl as a certificate. `DetectTypeFromNameAndBytes` describes a file, so it
+goes by the content first and also recognises Base64. Verified by:
 `TestDetection_ByContent` in `internal/cert/detect_content_test.go`, which
-lists every case where the two differ.
+lists every case where the two differ, and
+`TestCommandsReadACertificateInEitherEncodingUnderAnyName` in
+`internal/cli/der_test.go`.
 
 DER detection (`IsDEREncoded`) checks the first byte for the ASN.1 SEQUENCE
 tag (`0x30`). This is a heuristic, not a full parse, but it's sufficient for
@@ -211,9 +215,9 @@ numbers to whole bytes. `TestSummary_InProcessAgreesWithOpenSSL` in
 `internal/cert/summary_agreement_test.go` runs both over the same files and
 fails on any difference it does not list.
 
-The CLI and the TUI still differ on a `.der` file in which Go finds no
-certificate. `Summary` calls it unknown. The TUI uses `SummaryTrustingName`,
-which asks openssl as well.
+A `.der`, `.cer` or `.crt` file in which Go finds no certificate is also put to
+openssl. If openssl finds none either, as in a private key in DER, the file is
+unknown, which is not an error. The CLI and the TUI give the same answer.
 
 The TUI's "Parsed" view (`parsedview.go`) renders the `crypto/x509` data
 directly, providing a fully Go-native view that doesn't depend on openssl at

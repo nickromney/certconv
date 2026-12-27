@@ -18,23 +18,23 @@ import (
 // certificate or PFX that Go cannot read. An error from openssl comes with a
 // summary holding the file type, where that is known.
 func (e *Engine) Summary(ctx context.Context, path string, password string) (*CertSummary, error) {
-	if data, err := os.ReadFile(path); err == nil {
-		if s, err := summaryInProcess(path, data, password); err == nil {
-			return s, nil
-		}
-	}
-	return e.summaryFromOpenSSL(ctx, path, password)
-}
-
-// SummaryTrustingName is Summary, except that a .der file is taken to hold a
-// certificate even if crypto/x509 finds none in it, so openssl is asked too.
-// Summary calls such a file unknown.
-func (e *Engine) SummaryTrustingName(ctx context.Context, path string, password string) (*CertSummary, error) {
-	s, err := e.Summary(ctx, path, password)
-	if err == nil && s.FileType == FileTypeUnknown && extension(path) == ".der" {
+	data, err := os.ReadFile(path)
+	if err != nil {
 		return e.summaryFromOpenSSL(ctx, path, password)
 	}
-	return s, err
+	s, err := summaryInProcess(path, data, password)
+	if err != nil {
+		return e.summaryFromOpenSSL(ctx, path, password)
+	}
+	if s.FileType == FileTypeUnknown && holdsDERCertificate(extension(path), data) {
+		// It may be a certificate only openssl can read, or some other DER,
+		// such as a private key. That is still an unknown file, not an error.
+		if fromOpenSSL, err := e.summaryFromOpenSSL(ctx, path, password); err == nil {
+			return fromOpenSSL, nil
+		}
+		return s, ctx.Err()
+	}
+	return s, nil
 }
 
 var errNeedsOpenSSL = errors.New("only openssl can read this file")
@@ -150,9 +150,9 @@ func (e *Engine) describePEM(ctx context.Context, s *CertSummary, pemData []byte
 // at path.
 func (e *Engine) describeFile(ctx context.Context, s *CertSummary, path string, inform ...string) error {
 	args := append([]string{"x509", "-in", path}, inform...)
-	stdout, _, err := e.exec.Run(ctx, append(args, "-noout", "-subject", "-issuer", "-dates", "-serial")...)
+	stdout, stderr, err := e.exec.Run(ctx, append(args, "-noout", "-subject", "-issuer", "-dates", "-serial")...)
 	if err != nil {
-		return err
+		return preferStderr(err, stderr)
 	}
 
 	scanner := bufio.NewScanner(bytes.NewReader(stdout))

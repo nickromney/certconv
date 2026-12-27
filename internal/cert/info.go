@@ -34,7 +34,7 @@ func (e *Engine) Details(ctx context.Context, path string, password string) (*Ce
 		FileType: ft,
 	}
 
-	var stdout []byte
+	var stdout, stderr []byte
 
 	switch ft {
 	case FileTypeP7B:
@@ -52,15 +52,15 @@ func (e *Engine) Details(ctx context.Context, path string, password string) (*Ce
 		}
 
 	case FileTypeDER:
-		stdout, _, err = e.exec.Run(ctx, "x509", "-in", path, "-inform", "DER", "-text", "-noout")
+		stdout, stderr, err = e.exec.Run(ctx, "x509", "-in", path, "-inform", "DER", "-text", "-noout")
 		if err != nil {
-			return d, err
+			return d, preferStderr(err, stderr)
 		}
 
 	case FileTypeCert, FileTypeCombined:
-		stdout, _, err = e.exec.Run(ctx, "x509", "-in", path, "-text", "-noout")
+		stdout, stderr, err = e.exec.Run(ctx, "x509", "-in", path, "-text", "-noout")
 		if err != nil {
-			return d, err
+			return d, preferStderr(err, stderr)
 		}
 
 	case FileTypePublicKey:
@@ -91,9 +91,9 @@ func (e *Engine) Details(ctx context.Context, path string, password string) (*Ce
 
 		// PEM public key: try to render using openssl.
 		if hasPublicKeyMarker(path) {
-			stdout, _, err = e.exec.Run(ctx, "pkey", "-pubin", "-in", path, "-text", "-noout")
+			stdout, stderr, err = e.exec.Run(ctx, "pkey", "-pubin", "-in", path, "-text", "-noout")
 			if err != nil {
-				return d, err
+				return d, preferStderr(err, stderr)
 			}
 			d.RawText = string(stdout)
 			return d, nil
@@ -138,10 +138,10 @@ func (e *Engine) Expiry(ctx context.Context, path string, days int) (*ExpiryResu
 	}
 	args = append(args, "-noout", "-enddate", "-checkend", strconv.Itoa(days*86400))
 
-	stdout, _, err := e.exec.Run(ctx, args...)
+	stdout, stderr, err := e.exec.Run(ctx, args...)
 	date, printed := notAfterLine(stdout)
 	if err != nil && !printed {
-		return nil, fmt.Errorf("read certificate expiry: %w", err)
+		return nil, fmt.Errorf("read certificate expiry: %w", preferStderr(err, stderr))
 	}
 	result.ExpiryDate = date
 	result.Valid = err == nil

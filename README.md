@@ -132,6 +132,11 @@ certconv show-full cert.pem         # Full openssl x509 -text output
 certconv show cert.pfx -p secret    # PFX with password
 ```
 
+`show`, `show-full`, `lint`, `expiry`, `match`, `verify` and `-d` read a
+certificate in PEM or DER. What is in the file decides, not its extension: a DER
+certificate named `.crt` or `.cer` works, and so does a PEM one named `.der`.
+The conversions and `chain` take only the formats shown for them below.
+
 ### Convert
 
 ```bash
