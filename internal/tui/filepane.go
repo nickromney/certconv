@@ -118,96 +118,97 @@ func (fp *filePane) CurrentEntryPath() string {
 func (fp *filePane) Update(msg tea.Msg) tea.Cmd {
 	switch msg := msg.(type) {
 	case tea.KeyMsg:
-		emit := func() tea.Cmd {
-			if len(fp.entries) == 0 {
-				return nil
-			}
-			entry := fp.entries[fp.cursor]
-			if entry.isDir {
-				return nil
-			}
-			if fp.selected == entry.path {
-				return nil
-			}
-			fp.selected = entry.path
-			return func() tea.Msg {
-				return FileFocusedMsg{Path: entry.path}
-			}
-		}
-
-		switch msg.String() {
-		case "up", "k":
-			if fp.cursor > 0 {
-				fp.cursor--
-				fp.ensureVisible()
-			}
-			return emit()
-		case "down", "j":
-			if fp.cursor < len(fp.entries)-1 {
-				fp.cursor++
-				fp.ensureVisible()
-			}
-			return emit()
-		case "ctrl+d":
-			// Half page down
-			visibleHeight := fp.height
-			step := max(1, visibleHeight/2)
-			fp.cursor = min(len(fp.entries)-1, fp.cursor+step)
-			fp.ensureVisible()
-			return emit()
-		case "ctrl+u":
-			// Half page up
-			visibleHeight := fp.height
-			step := max(1, visibleHeight/2)
-			fp.cursor = max(0, fp.cursor-step)
-			fp.ensureVisible()
-			return emit()
-		case "pgdown":
-			visibleHeight := fp.height
-			step := max(1, visibleHeight)
-			fp.cursor = min(len(fp.entries)-1, fp.cursor+step)
-			fp.ensureVisible()
-			return emit()
-		case "pgup":
-			visibleHeight := fp.height
-			step := max(1, visibleHeight)
-			fp.cursor = max(0, fp.cursor-step)
-			fp.ensureVisible()
-			return emit()
-		case "enter", "l", "right":
-			if len(fp.entries) == 0 {
-				return nil
-			}
-			entry := fp.entries[fp.cursor]
-			if entry.isDir {
-				fp.dir = entry.path
-				fp.loadDir()
-				return nil
-			}
-			fp.selected = entry.path
-			return func() tea.Msg {
-				return FileSelectedMsg{Path: entry.path}
-			}
-		case "h", "left":
-			// Go to parent
-			parent := filepath.Dir(fp.dir)
-			if parent != fp.dir {
-				fp.dir = parent
-				fp.loadDir()
-			}
-		case "G":
-			fp.cursor = max(0, len(fp.entries)-1)
-			fp.ensureVisible()
-			return emit()
-		case "g":
-			fp.cursor = 0
-			fp.ensureVisible()
-			return emit()
-		}
+		return fp.updateKey(msg.String())
 	case RefreshFilesMsg:
 		fp.loadDir()
 	}
 	return nil
+}
+
+func (fp *filePane) updateKey(key string) tea.Cmd {
+	switch key {
+	case "enter", "l", "right":
+		return fp.openCurrent()
+	case "h", "left":
+		fp.goParent()
+		return nil
+	}
+	if !fp.moveCursor(key) {
+		return nil
+	}
+	return fp.focusCurrent()
+}
+
+// moveCursor moves the cursor for a movement key, and reports whether key is one.
+func (fp *filePane) moveCursor(key string) bool {
+	last := len(fp.entries) - 1
+	halfPage, page := max(1, fp.height/2), max(1, fp.height)
+
+	switch key {
+	case "up", "k":
+		if fp.cursor <= 0 {
+			return true
+		}
+		fp.cursor--
+	case "down", "j":
+		if fp.cursor >= last {
+			return true
+		}
+		fp.cursor++
+	case "ctrl+d":
+		fp.cursor = min(last, fp.cursor+halfPage)
+	case "ctrl+u":
+		fp.cursor = max(0, fp.cursor-halfPage)
+	case "pgdown":
+		fp.cursor = min(last, fp.cursor+page)
+	case "pgup":
+		fp.cursor = max(0, fp.cursor-page)
+	case "G":
+		fp.cursor = max(0, last)
+	case "g":
+		fp.cursor = 0
+	default:
+		return false
+	}
+	fp.ensureVisible()
+	return true
+}
+
+// focusCurrent announces the file under the cursor, once.
+func (fp *filePane) focusCurrent() tea.Cmd {
+	path := fp.CurrentFilePath()
+	if path == "" || fp.selected == path {
+		return nil
+	}
+	fp.selected = path
+	return func() tea.Msg {
+		return FileFocusedMsg{Path: path}
+	}
+}
+
+// openCurrent enters the directory under the cursor, or selects the file.
+func (fp *filePane) openCurrent() tea.Cmd {
+	if len(fp.entries) == 0 {
+		return nil
+	}
+	entry := fp.entries[fp.cursor]
+	if entry.isDir {
+		fp.dir = entry.path
+		fp.loadDir()
+		return nil
+	}
+	fp.selected = entry.path
+	return func() tea.Msg {
+		return FileSelectedMsg{Path: entry.path}
+	}
+}
+
+func (fp *filePane) goParent() {
+	parent := filepath.Dir(fp.dir)
+	if parent != fp.dir {
+		fp.dir = parent
+		fp.loadDir()
+	}
 }
 
 // SelectFile updates the file pane to show and focus the given file, switching
