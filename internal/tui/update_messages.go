@@ -63,27 +63,31 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case ToastMsg:
-		m.toastText = msg.Text
-		m.toastSticky = msg.Sticky
-		m.statusMsg = msg.Text
-		m.statusIsErr = false
-		m.statusAutoClearOnNav = !msg.Sticky
-		if msg.Sticky {
-			return m, nil
-		}
-		return m, tea.Tick(1500*time.Millisecond, func(time.Time) tea.Msg {
-			return ToastDismissMsg{}
-		})
+		return m.updateToast(msg)
 
 	case ToastDismissMsg:
-		if m.toastSticky {
-			return m, nil
+		if !m.toastSticky {
+			m.toastText = ""
 		}
-		m.toastText = ""
 		return m, nil
 	}
 
 	return m, nil
+}
+
+// updateToast shows a toast, and dismisses it after a moment unless it is sticky.
+func (m Model) updateToast(msg ToastMsg) (tea.Model, tea.Cmd) {
+	m.toastText = msg.Text
+	m.toastSticky = msg.Sticky
+	m.statusMsg = msg.Text
+	m.statusIsErr = false
+	m.statusAutoClearOnNav = !msg.Sticky
+	if msg.Sticky {
+		return m, nil
+	}
+	return m, tea.Tick(1500*time.Millisecond, func(time.Time) tea.Msg {
+		return ToastDismissMsg{}
+	})
 }
 
 func (m Model) updateFileFocused(msg FileFocusedMsg) (tea.Model, tea.Cmd) {
