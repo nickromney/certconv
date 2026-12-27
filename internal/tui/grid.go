@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
@@ -32,131 +33,91 @@ func renderGrid(
 	topActive := focused == PaneInfo
 	bottomActive := focused == PaneContent
 
-	// Border style: active pane borders are bold and use the same color as pane
-	// text for accessibility (color alone is not sufficient for color-blind
-	// users; bold provides a weight cue, and matching text color ensures the
-	// focused pane reads as a unified block).
-	borderStyle := func(active bool) lipgloss.Style {
-		if active && focusIndicatorUsesColor(focusIndicatorMode) {
-			return paneBorderActiveStyle
-		}
-		return paneBorderInactiveStyle
-	}
-
-	labelStyle := func(active bool) lipgloss.Style {
-		if active && focusIndicatorUsesColor(focusIndicatorMode) {
-			return paneHeaderActiveStyle
-		}
-		return paneHeaderInactiveStyle
-	}
-
-	// Shared edges belong to the focused pane: a corner/separator is active
-	// if any pane whose perimeter includes that edge is focused.
-	topLeftCorner := leftActive                       // ┌ top-left corner belongs to pane 1 only
-	topSep := leftActive || topActive                 // ┬ shared by pane 1 top-right + pane 2 top-left
-	botSep := leftActive || bottomActive              // ┴ shared by pane 1 bottom-right + pane 3 bottom-left
-	leftVBar := leftActive                            // │ left edge of pane 1 only
-	sepVBarTop := leftActive || topActive             // │ between pane 1 and pane 2
-	sepVBarBot := leftActive || bottomActive          // │ between pane 1 and pane 3
-	rightVBarTop := topActive                         // │ right edge of pane 2
-	rightVBarBot := bottomActive                      // │ right edge of pane 3
-	midSep := leftActive || topActive || bottomActive // ├ junction of all three
-	midFill := topActive || bottomActive              // ─ horizontal separator between pane 2 and pane 3
-	midRight := topActive || bottomActive             // ┤ right end of separator (pane 2 bottom / pane 3 top)
-	botLeftCorner := leftActive                       // └ bottom-left corner belongs to pane 1 only
-
-	// Inner widths/heights.
 	leftInnerW := max(0, fileW-2)
 	rightInnerW := max(0, rightW-2)
-	leftInnerH := max(0, totalH-2)
 	topInnerH := max(0, infoH-2)
 	botInnerH := max(0, contentH-2)
 
-	leftBody = padLines(leftBody, leftInnerH, leftInnerW)
+	leftBody = padLines(leftBody, max(0, totalH-2), leftInnerW)
 	topBody = padLines(topBody, topInnerH, rightInnerW)
 	bottomBody = padLines(bottomBody, botInnerH, rightInnerW)
+	leftRow := func(i int) string {
+		if i < len(leftBody) {
+			return leftBody[i]
+		}
+		return strings.Repeat(" ", leftInnerW)
+	}
 
-	leftLabelRaw := fmt.Sprintf("%s-%s-", paneLabel(1, leftActive, focusIndicatorMode), "Files")
-	topLabelRaw := fmt.Sprintf("%s-%s-", paneLabel(2, topActive, focusIndicatorMode), topTitle)
-	botLabelRaw := fmt.Sprintf("%s-%s-", paneLabel(3, bottomActive, focusIndicatorMode), bottomTitle)
+	leftLabel := fmt.Sprintf("%s-%s-", paneLabel(1, leftActive, focusIndicatorMode), "Files")
+	topLabel := fmt.Sprintf("%s-%s-", paneLabel(2, topActive, focusIndicatorMode), topTitle)
+	botLabel := fmt.Sprintf("%s-%s-", paneLabel(3, bottomActive, focusIndicatorMode), bottomTitle)
 
+	// Shared edges belong to the focused pane: a corner/separator is active
+	// if any pane whose perimeter includes that edge is focused.
+	b := gridBorder{useColor: focusIndicatorUsesColor(focusIndicatorMode)}
 	var out []string
-
-	// Top border line: ┌ ... ┬ ... ┐
-	{
-		leftLabelFit := fitLabelRaw(leftLabelRaw, leftInnerW)
-		topLabelFit := fitLabelRaw(topLabelRaw, rightInnerW)
-
-		leftFill := max(0, leftInnerW-lipgloss.Width(leftLabelFit))
-		rightFill := max(0, rightInnerW-lipgloss.Width(topLabelFit))
-
-		line := borderStyle(topLeftCorner).Render("┌") +
-			labelStyle(leftActive).Render(leftLabelFit) +
-			borderStyle(leftActive).Render(strings.Repeat("─", leftFill)) +
-			borderStyle(topSep).Render("┬") +
-			labelStyle(topActive).Render(topLabelFit) +
-			borderStyle(topActive).Render(strings.Repeat("─", rightFill)) +
-			borderStyle(topActive).Render("┐")
-		out = append(out, padWidth(line, totalW))
+	add := func(parts ...string) {
+		out = append(out, padWidth(strings.Join(parts, ""), totalW))
 	}
 
-	// Top content rows.
-	for i := 0; i < topInnerH; i++ {
-		line := borderStyle(leftVBar).Render("│") +
-			leftBody[i] +
-			borderStyle(sepVBarTop).Render("│") +
-			topBody[i] +
-			borderStyle(rightVBarTop).Render("│")
-		out = append(out, padWidth(line, totalW))
+	add(b.edge("┌", leftActive),
+		b.labelled(leftLabel, leftInnerW, leftActive, leftActive),
+		b.edge("┬", leftActive, topActive),
+		b.labelled(topLabel, rightInnerW, topActive, topActive),
+		b.edge("┐", topActive))
+
+	for i, row := range topBody {
+		add(b.edge("│", leftActive), leftRow(i), b.edge("│", leftActive, topActive), row, b.edge("│", topActive))
 	}
 
-	// Shared horizontal separator row (bottom pane top border) with label: ... ├ ... ┤
-	{
-		leftRow := strings.Repeat(" ", leftInnerW)
-		if topInnerH < len(leftBody) {
-			leftRow = leftBody[topInnerH]
-		}
+	// The bottom pane's top border, which the left pane's body runs past.
+	add(b.edge("│", leftActive),
+		leftRow(topInnerH),
+		b.edge("├", leftActive, topActive, bottomActive),
+		b.labelled(botLabel, rightInnerW, bottomActive, topActive, bottomActive),
+		b.edge("┤", topActive, bottomActive))
 
-		botLabelFit := fitLabelRaw(botLabelRaw, rightInnerW)
-		rightFill := max(0, rightInnerW-lipgloss.Width(botLabelFit))
-
-		line := borderStyle(leftVBar).Render("│") +
-			leftRow +
-			borderStyle(midSep).Render("├") +
-			labelStyle(bottomActive).Render(botLabelFit) +
-			borderStyle(midFill).Render(strings.Repeat("─", rightFill)) +
-			borderStyle(midRight).Render("┤")
-		out = append(out, padWidth(line, totalW))
+	for i, row := range bottomBody {
+		add(b.edge("│", leftActive), leftRow(topInnerH+1+i), b.edge("│", leftActive, bottomActive), row, b.edge("│", bottomActive))
 	}
 
-	// Bottom content rows.
-	for i := 0; i < botInnerH; i++ {
-		leftIdx := topInnerH + 1 + i
-		leftRow := strings.Repeat(" ", leftInnerW)
-		if leftIdx >= 0 && leftIdx < len(leftBody) {
-			leftRow = leftBody[leftIdx]
-		}
+	add(b.edge("└", leftActive),
+		b.edge(strings.Repeat("─", leftInnerW), leftActive),
+		b.edge("┴", leftActive, bottomActive),
+		b.edge(strings.Repeat("─", rightInnerW), bottomActive),
+		b.edge("┘", bottomActive))
 
-		line := borderStyle(leftVBar).Render("│") +
-			leftRow +
-			borderStyle(sepVBarBot).Render("│") +
-			bottomBody[i] +
-			borderStyle(rightVBarBot).Render("│")
-		out = append(out, padWidth(line, totalW))
+	return strings.Join(padExact(out, totalH), "\n")
+}
+
+// gridBorder draws the lines and labels between panes.
+//
+// Active pane borders are bold and use the same color as pane text for
+// accessibility (color alone is not sufficient for color-blind users; bold
+// provides a weight cue, and matching text color ensures the focused pane reads
+// as a unified block).
+type gridBorder struct {
+	useColor bool
+}
+
+// edge draws part of a border shared by panes, given which of them are focused.
+func (b gridBorder) edge(line string, focused ...bool) string {
+	if b.useColor && slices.Contains(focused, true) {
+		return paneBorderActiveStyle.Render(line)
 	}
+	return paneBorderInactiveStyle.Render(line)
+}
 
-	// Bottom border line: └ ... ┴ ... ┘
-	{
-		line := borderStyle(botLeftCorner).Render("└") +
-			borderStyle(leftActive).Render(strings.Repeat("─", leftInnerW)) +
-			borderStyle(botSep).Render("┴") +
-			borderStyle(bottomActive).Render(strings.Repeat("─", rightInnerW)) +
-			borderStyle(bottomActive).Render("┘")
-		out = append(out, padWidth(line, totalW))
+// labelled draws a pane's top border, width columns wide: its label, then a line
+// shared by the panes that lineFocused describes.
+func (b gridBorder) labelled(label string, width int, labelFocused bool, lineFocused ...bool) string {
+	style := paneHeaderInactiveStyle
+	if b.useColor && labelFocused {
+		style = paneHeaderActiveStyle
 	}
-
-	out = padExact(out, totalH)
-	return strings.Join(out, "\n")
+	label = fitLabelRaw(label, width)
+	line := strings.Repeat("─", max(0, width-lipgloss.Width(label)))
+	return style.Render(label) + b.edge(line, lineFocused...)
 }
 
 func focusIndicatorUsesColor(mode string) bool {
