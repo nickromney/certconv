@@ -15,153 +15,160 @@ import (
 // Go's crypto/x509, independent of openssl. It covers all the fields that
 // are most useful for quick inspection.
 func renderParsedCert(path, password string, engine *cert.Engine, ctx context.Context) (string, error) {
-	ft, err := cert.DetectType(path)
-	if err != nil {
-		return "", fmt.Errorf("detect type: %w", err)
-	}
-
-	var c *x509.Certificate
-
-	switch ft {
-	case cert.FileTypePFX:
-		pemOut, pemErr := engine.PFXCertsPEM(ctx, path, password)
-		if pemErr != nil {
-			return "", pemErr
-		}
-		c, err = cert.ParseCertBytes(pemOut)
-	case cert.FileTypeCert, cert.FileTypeCombined, cert.FileTypeDER:
-		c, err = cert.ParseCertFile(path)
-	default:
-		return "", fmt.Errorf("parsed view is only available for certificate files")
-	}
+	c, err := loadParsedCert(path, password, engine, ctx)
 	if err != nil {
 		return "", err
 	}
+	var v parsedView
+	v.identity(c)
+	v.validity(c, time.Now())
+	v.items("Subject Alternative Names", cert.FormatSANsList(c))
+	v.keyAndSignature(c)
+	v.lists("Key Usage",
+		parsedList{"Key Usage", cert.DescribeKeyUsageList(c.KeyUsage)},
+		parsedList{"Extended Key Usage", cert.DescribeExtKeyUsageList(c.ExtKeyUsage)})
+	v.basicConstraints(c)
+	v.keyIdentifiers(c)
+	v.lists("Revocation & AIA",
+		parsedList{"OCSP Servers", c.OCSPServer},
+		parsedList{"CRL Distribution", c.CRLDistributionPoints},
+		parsedList{"Issuer Cert URL", c.IssuingCertificateURL})
+	v.section("Fingerprints")
+	v.field("SHA-256", cert.FormatCertFingerprint(c))
+	var policies []string
+	for _, oid := range c.PolicyIdentifiers {
+		policies = append(policies, oid.String())
+	}
+	v.items("Certificate Policies", policies)
+	return v.String(), nil
+}
 
-	var b strings.Builder
+func loadParsedCert(path, password string, engine *cert.Engine, ctx context.Context) (*x509.Certificate, error) {
+	ft, err := cert.DetectType(path)
+	if err != nil {
+		return nil, fmt.Errorf("detect type: %w", err)
+	}
+	switch ft {
+	case cert.FileTypePFX:
+		pemOut, err := engine.PFXCertsPEM(ctx, path, password)
+		if err != nil {
+			return nil, err
+		}
+		return cert.ParseCertBytes(pemOut)
+	case cert.FileTypeCert, cert.FileTypeCombined, cert.FileTypeDER:
+		return cert.ParseCertFile(path)
+	default:
+		return nil, fmt.Errorf("parsed view is only available for certificate files")
+	}
+}
+
+// parsedView writes the view: titled sections of fields and lists. Nothing is
+// written for a field, a list or a section that is empty.
+type parsedView struct{ strings.Builder }
+
+type parsedList struct {
+	name  string
+	items []string
+}
+
+func (v *parsedView) section(title string) {
+	v.WriteString("\n" + title + "\n" + strings.Repeat("-", len(title)) + "\n")
+}
+
+func (v *parsedView) field(name string, values ...string) {
 	const labelW = 24
-
-	kv := func(k, v string) {
-		if v == "" {
+	for i, value := range values {
+		if len(values) == 1 && value == "" {
 			return
 		}
-		fmt.Fprintf(&b, "%-*s %s\n", labelW, k+":", v)
-	}
-
-	kvList := func(k string, items []string) {
-		if len(items) == 0 {
-			return
+		label := ""
+		if i == 0 {
+			label = name + ":"
 		}
-		fmt.Fprintf(&b, "%-*s %s\n", labelW, k+":", items[0])
-		for _, item := range items[1:] {
-			fmt.Fprintf(&b, "%-*s %s\n", labelW, "", item)
+		fmt.Fprintf(v, "%-*s %s\n", labelW, label, value)
+	}
+}
+
+// lists writes a section of lists, if any has an item.
+func (v *parsedView) lists(title string, lists ...parsedList) {
+	titled := false
+	for _, l := range lists {
+		if len(l.items) > 0 && !titled {
+			v.section(title)
+			titled = true
 		}
+		v.field(l.name, l.items...)
 	}
+}
 
-	section := func(title string) {
-		b.WriteString("\n")
-		b.WriteString(title + "\n")
-		b.WriteString(strings.Repeat("-", len(title)) + "\n")
+// items writes a section of plain lines, if there are any.
+func (v *parsedView) items(title string, items []string) {
+	if len(items) == 0 {
+		return
 	}
-
-	// Identity
-	section("Identity")
-	kv("Subject", c.Subject.String())
-	kv("Issuer", c.Issuer.String())
-	kv("Serial", formatSerial(c.SerialNumber.Bytes()))
-
-	isSelfSigned := c.Subject.String() == c.Issuer.String()
-	if isSelfSigned {
-		kv("Self-Signed", "Yes")
+	v.section(title)
+	for _, item := range items {
+		v.WriteString("  " + item + "\n")
 	}
+}
 
-	// Validity
-	section("Validity")
-	kv("Not Before", c.NotBefore.Format(time.RFC3339))
-	kv("Not After", c.NotAfter.Format(time.RFC3339))
-	now := time.Now()
+func (v *parsedView) identity(c *x509.Certificate) {
+	v.section("Identity")
+	v.field("Subject", c.Subject.String())
+	v.field("Issuer", c.Issuer.String())
+	v.field("Serial", formatSerial(c.SerialNumber.Bytes()))
+	if c.Subject.String() == c.Issuer.String() {
+		v.field("Self-Signed", "Yes")
+	}
+}
+
+func (v *parsedView) validity(c *x509.Certificate, now time.Time) {
+	v.section("Validity")
+	v.field("Not Before", c.NotBefore.Format(time.RFC3339))
+	v.field("Not After", c.NotAfter.Format(time.RFC3339))
 	before, after := cert.CheckValidity(c.NotBefore, c.NotAfter, now)
 	daysLeft := cert.FormatDays(int(c.NotAfter.Sub(now).Hours() / 24))
 	switch {
 	case after.Invalid:
-		kv("Status", after.Text)
+		v.field("Status", after.Text)
 	case before.Invalid:
-		kv("Status", before.Text)
+		v.field("Status", before.Text)
 	case after.Text != "":
-		kv("Status", "Expiring soon ("+daysLeft+" left)")
+		v.field("Status", "Expiring soon ("+daysLeft+" left)")
 	default:
-		kv("Status", "Valid ("+daysLeft+" left)")
+		v.field("Status", "Valid ("+daysLeft+" left)")
 	}
+}
 
-	// Subject Alternative Names
-	sans := cert.FormatSANsList(c)
-	if len(sans) > 0 {
-		section("Subject Alternative Names")
-		for _, san := range sans {
-			b.WriteString("  " + san + "\n")
-		}
+func (v *parsedView) keyAndSignature(c *x509.Certificate) {
+	v.section("Key & Signature")
+	v.field("Public Key Algorithm", c.PublicKeyAlgorithm.String())
+	v.field("Public Key", describePublicKeyBrief(c))
+	v.field("Signature Algorithm", c.SignatureAlgorithm.String())
+}
+
+func (v *parsedView) basicConstraints(c *x509.Certificate) {
+	if !c.IsCA && !c.BasicConstraintsValid {
+		return
 	}
-
-	// Key & Signature
-	section("Key & Signature")
-	kv("Public Key Algorithm", c.PublicKeyAlgorithm.String())
-	kv("Public Key", describePublicKeyBrief(c))
-	kv("Signature Algorithm", c.SignatureAlgorithm.String())
-
-	// Key Usage
-	kuList := cert.DescribeKeyUsageList(c.KeyUsage)
-	ekuList := cert.DescribeExtKeyUsageList(c.ExtKeyUsage)
-	if len(kuList) > 0 || len(ekuList) > 0 {
-		section("Key Usage")
-		kvList("Key Usage", kuList)
-		kvList("Extended Key Usage", ekuList)
+	v.section("Basic Constraints")
+	if !c.IsCA {
+		v.field("CA", "No")
+		return
 	}
-
-	// Basic Constraints
-	if c.IsCA || c.BasicConstraintsValid {
-		section("Basic Constraints")
-		if c.IsCA {
-			kv("CA", "Yes")
-			if c.MaxPathLen > 0 || c.MaxPathLenZero {
-				kv("Max Path Length", fmt.Sprintf("%d", c.MaxPathLen))
-			}
-		} else {
-			kv("CA", "No")
-		}
+	v.field("CA", "Yes")
+	if c.MaxPathLen > 0 || c.MaxPathLenZero {
+		v.field("Max Path Length", fmt.Sprintf("%d", c.MaxPathLen))
 	}
+}
 
-	// Authority / Subject Key Identifiers
-	if len(c.AuthorityKeyId) > 0 || len(c.SubjectKeyId) > 0 {
-		section("Key Identifiers")
-		if len(c.SubjectKeyId) > 0 {
-			kv("Subject Key ID", formatHex(c.SubjectKeyId))
-		}
-		if len(c.AuthorityKeyId) > 0 {
-			kv("Authority Key ID", formatHex(c.AuthorityKeyId))
-		}
+func (v *parsedView) keyIdentifiers(c *x509.Certificate) {
+	if len(c.AuthorityKeyId) == 0 && len(c.SubjectKeyId) == 0 {
+		return
 	}
-
-	// OCSP / CRL
-	if len(c.OCSPServer) > 0 || len(c.CRLDistributionPoints) > 0 || len(c.IssuingCertificateURL) > 0 {
-		section("Revocation & AIA")
-		kvList("OCSP Servers", c.OCSPServer)
-		kvList("CRL Distribution", c.CRLDistributionPoints)
-		kvList("Issuer Cert URL", c.IssuingCertificateURL)
-	}
-
-	// Fingerprints
-	section("Fingerprints")
-	kv("SHA-256", cert.FormatCertFingerprint(c))
-
-	// Certificate Policies
-	if len(c.PolicyIdentifiers) > 0 {
-		section("Certificate Policies")
-		for _, oid := range c.PolicyIdentifiers {
-			b.WriteString("  " + oid.String() + "\n")
-		}
-	}
-
-	return b.String(), nil
+	v.section("Key Identifiers")
+	v.field("Subject Key ID", formatHex(c.SubjectKeyId))
+	v.field("Authority Key ID", formatHex(c.AuthorityKeyId))
 }
 
 func describePublicKeyBrief(c *x509.Certificate) string {
