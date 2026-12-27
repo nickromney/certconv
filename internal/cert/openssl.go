@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"runtime"
 	"strings"
+	"sync"
 )
 
 type ExtraFile struct {
@@ -55,11 +56,16 @@ func (o *OSExecutor) RunWithExtraFiles(ctx context.Context, files []ExtraFile, a
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 
-	var toClose []*os.File
+	// The caller may reuse a secret's bytes once this returns, so every writer
+	// has ended by then. Closing both ends of a pipe ends a write to it, even
+	// one that nothing will ever read.
+	var pipes []*os.File
+	var writers sync.WaitGroup
 	defer func() {
-		for _, f := range toClose {
+		for _, f := range pipes {
 			_ = f.Close()
 		}
+		writers.Wait()
 	}()
 
 	for _, ef := range files {
@@ -67,16 +73,15 @@ func (o *OSExecutor) RunWithExtraFiles(ctx context.Context, files []ExtraFile, a
 		if err != nil {
 			return nil, nil, err
 		}
-		toClose = append(toClose, r)
+		pipes = append(pipes, r, w)
 
 		// Write then close the write end so openssl sees EOF. A secret larger
 		// than the pipe's buffer blocks until openssl reads it, so this cannot
-		// happen before openssl starts. If openssl never reads it, closing the
-		// read end on return ends the write.
-		go func() {
+		// happen before openssl starts.
+		writers.Go(func() {
 			_, _ = w.Write(withTrailingNewline(ef.Data))
 			_ = w.Close()
-		}()
+		})
 
 		cmd.ExtraFiles = append(cmd.ExtraFiles, r)
 	}

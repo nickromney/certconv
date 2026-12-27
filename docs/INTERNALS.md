@@ -52,6 +52,8 @@ Passwords are never passed via CLI arguments. On Unix, the pattern is:
    (a password larger than the pipe buffer blocks until openssl reads it).
 3. Pass the read end as an `ExtraFile` on `exec.Cmd` (mapped to fd 3, 4, ...).
 4. Tell openssl to read from that fd: `-passin fd:3`, `-passout fd:4`.
+5. Before returning, close both ends of every pipe and wait for the writers, so
+   nothing reads the caller's password bytes after the call.
 
 ```go
 func fdArg(extraIndex int) string {
@@ -74,7 +76,8 @@ Verified by: `TestSecretsReachOpenSSLByFileDescriptorNeverArgv` in
 password, against the real `openssl`),
 `TestOSExecutor_HandsSecretsToTheChildOnDescriptorsOnly` in
 `internal/cert/openssl_exec_test.go` (what the child process receives, and
-that nothing is written to the temp directory) and
+that nothing is written to the temp directory),
+`TestOSExecutor_NothingUsesASecretAfterTheCallReturns` in the same file and
 `TestNoPassphraseIsBuiltIntoAnArgument` in `test/arch/invariants_test.go`.
 The Windows fallback is covered by `TestRewriteArgsWithTempSecretFiles`, run
 on every platform; nothing here runs `openssl` on Windows itself.
