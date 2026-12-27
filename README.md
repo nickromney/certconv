@@ -31,7 +31,7 @@ $ certconv to-der cert.pem out.der
 What it does:
 
 - Inspect certificate/key files (subject, issuer, dates, SANs, public key info, modulus digests)
-- Convert between PEM, DER, PFX/P12, PKCS#7, and raw Base64
+- Convert between PEM, DER, PFX/P12 and raw Base64, and extract certificates from PKCS#7 (P7B)
 - Lint certificates for common issues (weak keys, expired, missing SANs)
 - Order PEM bundles into proper chain order (leaf to root)
 - Discover locally trusted CA certificates (mkcert, custom directories)
@@ -44,12 +44,6 @@ What it does not do:
 - Overwrite existing files (outputs are created exclusively; you must pick a different name)
 
 ## Install
-
-### Homebrew
-
-```bash
-brew install nickromney/tap/certconv
-```
 
 ### Binary download
 
@@ -345,6 +339,9 @@ certconv show app.pfx -p mysecret
 
 Passwords are passed to external tools via file descriptors (Unix) or temp files (Windows), never via command-line arguments visible in `ps` output.
 
+The Windows build is cross-compiled and has never been run by the tests, which
+includes the temp-file route for passwords.
+
 ## CLI path input workflows
 
 For non-interactive pipelines:
@@ -393,6 +390,10 @@ has a different Go selected. Release builds (`.github/workflows/release.yml`)
 and Docker do not use mise; they pin the same Go patch themselves, and a test
 fails if any of the pins differ. Tool installation does not change global mise
 selections.
+
+Releases are built by that workflow and not by GoReleaser. `.goreleaser.yaml` is
+kept for a possible Homebrew tap, and nothing runs it, so there is no Homebrew
+formula yet.
 
 Local validation is managed by lefthook. Install it with `make hooks` or
 `lefthook install`; skip a hook run with `LEFTHOOK=0 git ...` or

@@ -3,6 +3,13 @@
 Follow-up date: 2026-02-07
 Original review: [REVIEW.md](REVIEW.md)
 
+> This is a record of that date, and its file names and line numbers are from
+> then. Of the items it lists as remaining, checked on 2026-12-27: R1 (private
+> temp files), R2 (passwords go by file descriptor, never `ps`), R3 (Linux and
+> Windows clipboards), R4 (the key search can be cancelled and is capped), N1
+> (tests), N2 (`app.go` was split up) and N5 (a built-in picker) are done. R5,
+> N3 and N4 are still as described; each was judged low priority.
+
 ## What Was Addressed
 
 All items from the original review were implemented:

@@ -6,7 +6,7 @@ This repo is tested with **deterministic, model-level unit tests**. We avoid fla
 
 ### CLI (Non-Interactive + Output Contract)
 
-Covered in `/Users/nickromney/Developer/personal/certconv/internal/cli/commands_test.go` and `/Users/nickromney/Developer/personal/certconv/internal/cli/output_test.go`:
+Covered in `internal/cli/commands_test.go` and `internal/cli/output_test.go`:
 
 - Non-interactive behavior:
   - Running `certconv` with no args does **not** start the TUI when stdin/stdout are not TTYs; it prints help and exits `2`.
@@ -26,7 +26,7 @@ Covered in `/Users/nickromney/Developer/personal/certconv/internal/cli/commands_
 
 ### Engine (Certificate Operations)
 
-Covered in `/Users/nickromney/Developer/personal/certconv/internal/cert/*_test.go`:
+Covered in `internal/cert/*_test.go`:
 
 - Conversions and extraction:
   - `to-pfx`, `from-pfx`, `to-der`, `from-der`, `to-base64`, `from-base64`, `combine`
@@ -38,7 +38,7 @@ Covered in `/Users/nickromney/Developer/personal/certconv/internal/cert/*_test.g
 
 ### TUI (Bubble Tea Model)
 
-Covered in `/Users/nickromney/Developer/personal/certconv/internal/tui/app_test.go`:
+Covered in `internal/tui/app_test.go`:
 
 - Focus management:
   - `1/2/3` jump focus to panes, `tab`/`shift+tab` cycles focus (with wrapping).
@@ -49,13 +49,13 @@ Covered in `/Users/nickromney/Developer/personal/certconv/internal/tui/app_test.
   - `z` toggles pane 3 zoom and forces focus to pane 3.
   - `n`/`p` cycles pane 3 modes (content/details/parsed/modulus/etc.) with wrapping.
 
-Additional TUI coverage in `/Users/nickromney/Developer/personal/certconv/internal/tui/app_update_test.go` and `/Users/nickromney/Developer/personal/certconv/internal/tui/coverage_more_test.go`:
+Additional TUI coverage in `internal/tui/app_update_test.go` and `internal/tui/coverage_more_test.go`:
 
 - `Model.Init` and `Model.Update` dispatcher behavior (window sizing, file focus debounce, action selection).
 - Input-mode editing behavior (typing, backspace, ctrl+u, esc, enter).
 - Derived views / loaders (details with chain prefix, DER/PFX base64 preview, modulus, parsed view).
 
-These tests assert on model state and returned `tea.Cmd` messages. They do **not** assert on full-screen rendering output.
+These tests assert on model state and returned `tea.Cmd` messages. They do **not** compare full screens. Two files do render: `terminal_escape_test.go` and `terminal_names_test.go` check that no control character from a file, or from its name, is in the output.
 
 ### Binary Smoke (PTY)
 
@@ -82,10 +82,10 @@ never screen snapshots. They are Unix-only and skip on Windows.
 
 - Terminal emulator correctness (alt-screen behavior, resize, mouse, ANSI quirks).
 - Pixel/line-perfect snapshots of TUI rendering (very brittle).
-- Integration tests that require a specific OpenSSL installation/version.
-  The engine now converts well-formed certificates (DER ↔ PEM) in-process and
-  only shells out to `openssl` as a fallback for certificates `crypto/x509`
-  rejects, so most tests exercise no OpenSSL at all.
+- A specific OpenSSL version. Many engine tests run whichever `openssl` is on
+  `PATH`, and some work out what that one can do before asserting it.
+  `make docker-smoke` runs the main conversions against the image's version.
+- Windows. It is cross-compiled by the gate and never run.
 
 ## How To Run
 
@@ -105,11 +105,10 @@ make test-cover
 make cover-html
 ```
 
-Security scanning (best-effort):
+Security scanning (needs the network for the vulnerability database):
 
 ```bash
-go install golang.org/x/vuln/cmd/govulncheck@latest
-govulncheck ./...
+make vuln   # the govulncheck version pinned in mise.toml, also in the pre-push gate
 ```
 
 Run just TUI model tests:
