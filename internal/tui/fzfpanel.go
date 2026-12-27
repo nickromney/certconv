@@ -151,81 +151,92 @@ func (p *fzfPanel) Update(msg tea.KeyMsg, listHeight int) tea.Cmd {
 		return nil
 	}
 
-	switch msg.String() {
+	key := msg.String()
+	if p.moveCursor(key, listHeight) {
+		return nil
+	}
+	switch key {
 	case "esc":
 		p.Hide()
 		return nil
-	case "up", "k", "ctrl+p":
-		if p.cursor > 0 {
-			p.cursor--
-			p.ensureVisible(listHeight)
-		}
-		return nil
-	case "down", "j", "ctrl+n":
-		if p.cursor < len(p.filter)-1 {
-			p.cursor++
-			p.ensureVisible(listHeight)
-		}
-		return nil
-	case "pgup":
-		step := max(1, listHeight)
-		p.cursor = max(0, p.cursor-step)
-		p.ensureVisible(listHeight)
-		return nil
-	case "pgdown":
-		step := max(1, listHeight)
-		p.cursor = min(len(p.filter)-1, p.cursor+step)
-		p.ensureVisible(listHeight)
-		return nil
-	case "g":
-		p.cursor = 0
-		p.ensureVisible(listHeight)
-		return nil
-	case "G":
-		p.cursor = max(0, len(p.filter)-1)
-		p.ensureVisible(listHeight)
-		return nil
 	case "backspace", "ctrl+h":
-		if p.query == "" {
-			p.goParent()
-			return nil
-		}
-		r := []rune(p.query)
-		if len(r) > 0 {
-			p.query = string(r[:len(r)-1])
-			p.cursor = 0
-			p.offset = 0
-			p.applyFilter()
-		}
+		p.backspace()
 		return nil
 	case "ctrl+u":
-		p.query = ""
-		p.cursor = 0
-		p.offset = 0
-		p.applyFilter()
+		p.setQuery("")
 		return nil
 	case "enter", "right", "l":
-		if len(p.filter) == 0 || p.cursor < 0 || p.cursor >= len(p.filter) {
-			return nil
-		}
-		selected := p.filter[p.cursor]
-		if selected.isDir {
-			p.openDir(selected.path)
-			return nil
-		}
-		p.Hide()
-		return func() tea.Msg {
-			return FileSelectedMsg{Path: selected.path}
-		}
+		return p.openCurrent()
 	}
 
 	if msg.Type == tea.KeyRunes && len(msg.Runes) > 0 {
-		p.query += string(msg.Runes)
-		p.cursor = 0
-		p.offset = 0
-		p.applyFilter()
+		p.setQuery(p.query + string(msg.Runes))
 	}
 	return nil
+}
+
+// moveCursor moves the cursor for a movement key, and reports whether key is one.
+func (p *fzfPanel) moveCursor(key string, listHeight int) bool {
+	last := len(p.filter) - 1
+	page := max(1, listHeight)
+
+	switch key {
+	case "up", "k", "ctrl+p":
+		if p.cursor <= 0 {
+			return true
+		}
+		p.cursor--
+	case "down", "j", "ctrl+n":
+		if p.cursor >= last {
+			return true
+		}
+		p.cursor++
+	case "pgup":
+		p.cursor = max(0, p.cursor-page)
+	case "pgdown":
+		p.cursor = min(last, p.cursor+page)
+	case "g":
+		p.cursor = 0
+	case "G":
+		p.cursor = max(0, last)
+	default:
+		return false
+	}
+	p.ensureVisible(listHeight)
+	return true
+}
+
+func (p *fzfPanel) setQuery(query string) {
+	p.query = query
+	p.cursor = 0
+	p.offset = 0
+	p.applyFilter()
+}
+
+// backspace removes the query's last character, or goes up when there is none.
+func (p *fzfPanel) backspace() {
+	if p.query == "" {
+		p.goParent()
+		return
+	}
+	r := []rune(p.query)
+	p.setQuery(string(r[:len(r)-1]))
+}
+
+// openCurrent opens the directory under the cursor, or selects the file and closes.
+func (p *fzfPanel) openCurrent() tea.Cmd {
+	if p.cursor < 0 || p.cursor >= len(p.filter) {
+		return nil
+	}
+	selected := p.filter[p.cursor]
+	if selected.isDir {
+		p.openDir(selected.path)
+		return nil
+	}
+	p.Hide()
+	return func() tea.Msg {
+		return FileSelectedMsg{Path: selected.path}
+	}
 }
 
 // fileCount returns the number of file entries (non-directory) in the full
