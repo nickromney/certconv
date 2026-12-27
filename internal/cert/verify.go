@@ -3,6 +3,7 @@ package cert
 import (
 	"bufio"
 	"context"
+	"encoding/pem"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,8 +12,20 @@ import (
 
 // VerifyChain verifies a certificate against a CA bundle.
 func (e *Engine) VerifyChain(ctx context.Context, certPath, caPath string) (*VerifyResult, error) {
-	stdout, stderr, err := e.exec.Run(ctx, "verify", "-CAfile", caPath, certPath)
-	output := string(stdout) + string(stderr)
+	var output string
+	asked := false
+	err := withPEMCopy(certPath, func(certPEM string) error {
+		return withPEMCopy(caPath, func(caPEM string) error {
+			asked = true
+			stdout, stderr, err := e.exec.Run(ctx, "verify", "-CAfile", caPEM, certPEM)
+			// openssl names the files it was given.
+			output = strings.NewReplacer(certPEM, certPath, caPEM, caPath).Replace(string(stdout) + string(stderr))
+			return err
+		})
+	})
+	if !asked {
+		return nil, fmt.Errorf("verify certificate: %w", err)
+	}
 
 	result := &VerifyResult{
 		Output: strings.TrimSpace(output),
@@ -37,6 +50,23 @@ func (e *Engine) VerifyChain(ctx context.Context, certPath, caPath string) (*Ver
 	result.Details = strings.Join(details, "; ")
 
 	return result, nil
+}
+
+// withPEMCopy gives fn a path to the certificate at path in PEM: path itself,
+// or for DER a temporary copy. "openssl verify" has no option for DER input,
+// and LibreSSL's reads only PEM.
+func withPEMCopy(path string, fn func(pemPath string) error) error {
+	if ft, err := DetectType(path); err != nil || ft != FileTypeDER {
+		return fn(path) // openssl reports a file that cannot be read
+	}
+	der, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	_, err = viaPEMFile(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), func(pemPath string) ([]byte, error) {
+		return nil, fn(pemPath)
+	})
+	return err
 }
 
 // MatchKeyToCert checks whether a private key matches a certificate by comparing
@@ -204,11 +234,11 @@ func normalizePEMPayload(s string) string {
 
 // ValidatePEMCert checks that a file is a valid PEM certificate.
 func ValidatePEMCert(path string) error {
-	hasCert, _, err := scanPEMMarkers(path)
+	found, err := scanFileMarkers(path)
 	if err != nil {
 		return err
 	}
-	if !hasCert {
+	if !found.cert {
 		return fmt.Errorf("not a PEM certificate: %s (expected: -----BEGIN CERTIFICATE-----)", path)
 	}
 	return nil

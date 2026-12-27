@@ -3,6 +3,14 @@
 Follow-up date: 2026-02-07
 Original review: [REVIEW.md](REVIEW.md)
 
+> This is a record of that date, and its file names and line numbers are from
+> then. Of the items it lists as remaining, checked on 2026-12-27: R1 (private
+> temp files), R2 (passwords go by file descriptor, never `ps`), R3 (Linux and
+> Windows clipboards), R4 (the key search can be cancelled and is capped), N1
+> (tests), N2 (`app.go` was split up), N4 (`processInputResult` only chooses a
+> handler, and the checks share one result builder) and N5 (a built-in picker)
+> are done. R5 and N3 are still as described; each was judged low priority.
+
 ## What Was Addressed
 
 All items from the original review were implemented:
@@ -120,10 +128,8 @@ improvement. The file is now dominated by:
 
 Further extraction candidates (only if the file continues to grow):
 
-- **Content loaders:** The `loadFileContent`, `loadContentOneLine`,
-  `loadContentBase64`, `loadContentDetails`, `loadContentParsed`,
-  `loadContentModulus`, `loadDerivedDERBase64`, `loadDerivedPFXBase64`
-  functions (~200 lines) could move to a `loaders.go` file.
+- **Content loaders:** done. The nine per-view loaders are plain functions in
+  `load_content.go`, reached through the view table in `contentviews.go`.
 - **Layout math:** `paneLayout` and `layoutPanes` (~150 lines) could
   move to `layout.go` (which already exists for grid rendering).
 

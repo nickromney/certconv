@@ -200,3 +200,25 @@ func containsString(list []string, v string) bool {
 	}
 	return false
 }
+
+// A folder that cannot be read lists nothing, not even its parent.
+func TestFilePane_KeysInAnEmptyListingDoNotCrash(t *testing.T) {
+	for _, key := range []tea.KeyType{tea.KeyUp, tea.KeyDown, tea.KeyCtrlD, tea.KeyCtrlU, tea.KeyPgDown, tea.KeyPgUp, tea.KeyEnter} {
+		msg := tea.KeyMsg{Type: key}
+		t.Run(msg.String(), func(t *testing.T) {
+			fp := newFilePane(filepath.Join(t.TempDir(), "gone"))
+			fp.width, fp.height = 20, 5
+			if len(fp.entries) != 0 {
+				t.Fatalf("expected no entries, got %v", fp.entries)
+			}
+
+			if cmd := fp.Update(msg); cmd != nil {
+				t.Fatal("expected no command")
+			}
+			fp.View(true)
+			if fp.cursor != 0 || fp.offset != 0 {
+				t.Fatalf("cursor %d, offset %d", fp.cursor, fp.offset)
+			}
+		})
+	}
+}

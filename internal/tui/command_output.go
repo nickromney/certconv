@@ -156,8 +156,8 @@ func (m *Model) syncOpenSSLToastForContext() {
 	m.toastText = "Output command:\n" + cmd + "\n\nEsc/o to close   " + m.keyCopy + " to copy"
 }
 
-func (m Model) opensslPassInArg(path string) string {
-	if pw, ok := m.pfxPasswords[path]; ok && pw == "" {
+func (in viewInputs) opensslPassInArg() string {
+	if in.passwordKnown && in.password == "" {
 		return "pass:''"
 	}
 	return "pass:'<password>'"
@@ -181,21 +181,19 @@ func (m Model) opensslCommandForCurrentContext() (string, error) {
 		ft = detected
 	}
 
-	mode := m.contentPane.Mode()
-
-	type resolver struct {
+	in := m.viewInputs(path, ft)
+	attempts := []struct {
 		name string
-		fn   func() (string, error)
-	}
-	attempts := []resolver{
-		{name: "content view", fn: func() (string, error) { return m.opensslCommandForContentMode(path, ft, mode) }},
-		{name: "summary", fn: func() (string, error) { return m.opensslCommandForSummary(path, ft) }},
-		{name: "details", fn: func() (string, error) { return m.opensslDetailsBase(path, ft) }},
+		fn   func(viewInputs) (string, error)
+	}{
+		{"content view", contentViews[m.contentPane.Mode()].command},
+		{"summary", opensslSummaryCommand},
+		{"details", opensslDetailsCommand},
 	}
 
 	var errs []string
 	for _, r := range attempts {
-		cmd, err := r.fn()
+		cmd, err := r.fn(in)
 		if err == nil && strings.TrimSpace(cmd) != "" {
 			return cmd, nil
 		}
@@ -206,45 +204,45 @@ func (m Model) opensslCommandForCurrentContext() (string, error) {
 	return "", errors.New(strings.Join(errs, "; "))
 }
 
-func (m Model) opensslCommandForSummary(path string, ft cert.FileType) (string, error) {
-	p := shellQuote(path)
-	switch ft {
+func opensslSummaryCommand(in viewInputs) (string, error) {
+	p := shellQuote(in.path)
+	switch in.fileType {
 	case cert.FileTypeCert, cert.FileTypeCombined:
 		return "openssl x509 -in " + p + " -noout -subject -issuer -dates -serial", nil
 	case cert.FileTypeDER:
 		return "openssl x509 -in " + p + " -inform DER -noout -subject -issuer -dates -serial", nil
 	case cert.FileTypePFX:
-		return "openssl pkcs12 -in " + p + " -nokeys -passin " + m.opensslPassInArg(path) + " | openssl x509 -noout -subject -issuer -dates -serial", nil
+		return "openssl pkcs12 -in " + p + " -nokeys -passin " + in.opensslPassInArg() + " | openssl x509 -noout -subject -issuer -dates -serial", nil
 	default:
-		return "", fmt.Errorf("no equivalent OpenSSL summary command for %s", ft)
+		return "", fmt.Errorf("no equivalent OpenSSL summary command for %s", in.fileType)
 	}
 }
 
-func (m Model) opensslDetailsBase(path string, ft cert.FileType) (string, error) {
-	p := shellQuote(path)
-	switch ft {
+func opensslDetailsCommand(in viewInputs) (string, error) {
+	p := shellQuote(in.path)
+	switch in.fileType {
 	case cert.FileTypeCert, cert.FileTypeCombined:
 		return "openssl x509 -in " + p + " -text -noout", nil
 	case cert.FileTypeDER:
 		return "openssl x509 -in " + p + " -inform DER -text -noout", nil
 	case cert.FileTypePFX:
-		return "openssl pkcs12 -in " + p + " -nokeys -passin " + m.opensslPassInArg(path) + " | openssl x509 -text -noout", nil
+		return "openssl pkcs12 -in " + p + " -nokeys -passin " + in.opensslPassInArg() + " | openssl x509 -text -noout", nil
 	case cert.FileTypeKey:
 		return "openssl pkey -in " + p + " -text -noout", nil
 	case cert.FileTypePublicKey:
-		line, err := cert.ReadFirstNonEmptyLine(path)
+		line, err := cert.ReadFirstNonEmptyLine(in.path)
 		if err == nil && strings.HasPrefix(strings.TrimSpace(line), "ssh-") {
 			return "", fmt.Errorf("OpenSSH public-key view has no direct OpenSSL equivalent")
 		}
 		return "openssl pkey -pubin -in " + p + " -text -noout", nil
 	default:
-		return "", fmt.Errorf("no equivalent OpenSSL details command for %s", ft)
+		return "", fmt.Errorf("no equivalent OpenSSL details command for %s", in.fileType)
 	}
 }
 
-func (m Model) opensslModulusCommand(path string, ft cert.FileType) (string, error) {
-	p := shellQuote(path)
-	switch ft {
+func opensslModulusCommand(in viewInputs) (string, error) {
+	p := shellQuote(in.path)
+	switch in.fileType {
 	case cert.FileTypeCert, cert.FileTypeCombined:
 		return "openssl x509 -in " + p + " -noout -modulus", nil
 	case cert.FileTypeDER:
@@ -252,60 +250,50 @@ func (m Model) opensslModulusCommand(path string, ft cert.FileType) (string, err
 	case cert.FileTypeKey:
 		return "openssl rsa -in " + p + " -noout -modulus", nil
 	case cert.FileTypePublicKey:
-		line, err := cert.ReadFirstNonEmptyLine(path)
+		line, err := cert.ReadFirstNonEmptyLine(in.path)
 		if err == nil && strings.HasPrefix(strings.TrimSpace(line), "ssh-") {
 			return "", fmt.Errorf("OpenSSH public-key modulus is not available via OpenSSL rsa -modulus")
 		}
 		return "openssl rsa -pubin -in " + p + " -noout -modulus", nil
 	default:
-		return "", fmt.Errorf("no equivalent OpenSSL modulus command for %s", ft)
+		return "", fmt.Errorf("no equivalent OpenSSL modulus command for %s", in.fileType)
 	}
 }
 
-func (m Model) opensslCommandForContentMode(path string, ft cert.FileType, mode contentPaneMode) (string, error) {
-	switch mode {
-	case contentPaneModeContent:
-		return rawContentOutputCommand(path), nil
-	case contentPaneModeDetails:
-		return m.opensslDetailsBase(path, ft)
-	case contentPaneModeDetailsNoBag:
-		base, err := m.opensslDetailsBase(path, ft)
-		if err != nil {
-			return "", err
-		}
-		return base + " | awk 'BEGIN{skip=0} /^ *Bag Attributes$/{skip=1;next} skip && /^-----BEGIN /{skip=0} !skip {print}'", nil
-	case contentPaneModeModulus:
-		return m.opensslModulusCommand(path, ft)
-	case contentPaneModeOneLine:
-		return oneLineOutputCommand(path), nil
-	case contentPaneModeBase64:
-		return "openssl base64 -A < " + shellQuote(path) + " && printf '\\n'", nil
-	case contentPaneModeDERBase64:
-		switch ft {
-		case cert.FileTypeCert, cert.FileTypeCombined:
-			return "openssl x509 -in " + shellQuote(path) + " -outform DER | openssl base64 -A && printf '\\n'", nil
-		case cert.FileTypeDER:
-			return "openssl base64 -A < " + shellQuote(path) + " && printf '\\n'", nil
-		default:
-			return "", fmt.Errorf("no direct DER base64 OpenSSL command for %s", ft)
-		}
-	case contentPaneModePFXBase64:
-		keyPath := strings.TrimSpace(m.autoMatchedKeyPath)
-		if keyPath == "" {
-			return "", fmt.Errorf("no matching key available for PFX base64 preview")
-		}
-		switch ft {
-		case cert.FileTypeCert, cert.FileTypeCombined:
-			return "openssl pkcs12 -export -inkey " + shellQuote(keyPath) +
-				" -in " + shellQuote(path) +
-				" -passout pass:'' | openssl base64 -A && printf '\\n'", nil
-		default:
-			return "", fmt.Errorf("no direct PFX base64 OpenSSL command for %s", ft)
-		}
-	case contentPaneModeParsed:
-		return m.opensslDetailsBase(path, ft)
+func opensslDetailsNoBagCommand(in viewInputs) (string, error) {
+	base, err := opensslDetailsCommand(in)
+	if err != nil {
+		return "", err
+	}
+	return base + " | awk 'BEGIN{skip=0} /^ *Bag Attributes$/{skip=1;next} skip && /^-----BEGIN /{skip=0} !skip {print}'", nil
+}
+
+func opensslBase64Command(in viewInputs) (string, error) {
+	return "openssl base64 -A < " + shellQuote(in.path) + " && printf '\\n'", nil
+}
+
+func opensslDERBase64Command(in viewInputs) (string, error) {
+	switch in.fileType {
+	case cert.FileTypeCert, cert.FileTypeCombined:
+		return "openssl x509 -in " + shellQuote(in.path) + " -outform DER | openssl base64 -A && printf '\\n'", nil
+	case cert.FileTypeDER:
+		return opensslBase64Command(in)
 	default:
-		return "", fmt.Errorf("no direct OpenSSL command for %s view", mode.Title())
+		return "", fmt.Errorf("no direct DER base64 OpenSSL command for %s", in.fileType)
+	}
+}
+
+func opensslPFXBase64Command(in viewInputs) (string, error) {
+	if in.keyPath == "" {
+		return "", fmt.Errorf("no matching key available for PFX base64 preview")
+	}
+	switch in.fileType {
+	case cert.FileTypeCert, cert.FileTypeCombined:
+		return "openssl pkcs12 -export -inkey " + shellQuote(in.keyPath) +
+			" -in " + shellQuote(in.path) +
+			" -passout pass:'' | openssl base64 -A && printf '\\n'", nil
+	default:
+		return "", fmt.Errorf("no direct PFX base64 OpenSSL command for %s", in.fileType)
 	}
 }
 
@@ -321,93 +309,7 @@ func (m Model) cycleContentPane(next bool) (tea.Model, tea.Cmd) {
 		return m.keyPrevView
 	}())
 
-	// Build the cycle list dynamically so we don't show "Details (No Bag Attributes)"
-	// when it's identical to "Details".
-	modes := []contentPaneMode{
-		contentPaneModeContent,
-		contentPaneModeDetails,
-	}
-	if m.contentPane.HasBagAttributes() {
-		modes = append(modes, contentPaneModeDetailsNoBag)
-	}
-	// Parsed certificate view (Go crypto/x509 - no openssl).
-	if m.selectedType == cert.FileTypeCert || m.selectedType == cert.FileTypeCombined || m.selectedType == cert.FileTypeDER || m.selectedType == cert.FileTypePFX {
-		modes = append(modes, contentPaneModeParsed)
-	}
-	// RSA modulus view is useful for matching RSA certs/keys.
-	if m.selectedType == cert.FileTypeCert || m.selectedType == cert.FileTypeCombined || m.selectedType == cert.FileTypeDER || m.selectedType == cert.FileTypeKey {
-		modes = append(modes, contentPaneModeModulus)
-	}
-	modes = append(modes, contentPaneModeOneLine, contentPaneModeBase64)
-
-	// Preview-only conversion views for PEM certs.
-	if m.selectedType == cert.FileTypeCert || m.selectedType == cert.FileTypeCombined {
-		modes = append(modes, contentPaneModeDERBase64)
-		if strings.TrimSpace(m.autoMatchedKeyPath) != "" {
-			modes = append(modes, contentPaneModePFXBase64)
-		}
-	}
-
-	cur := m.contentPane.Mode()
-	idx := 0
-	for i, v := range modes {
-		if v == cur {
-			idx = i
-			break
-		}
-	}
-	if next {
-		idx = (idx + 1) % len(modes)
-	} else {
-		idx = (idx - 1 + len(modes)) % len(modes)
-	}
-	mode := modes[idx]
-	m.contentPane.SetMode(mode)
+	cmd := m.contentPane.cycle(next, m.viewInputs(m.selectedFile, m.selectedType))
 	m.syncOpenSSLToastForContext()
-
-	switch mode {
-	case contentPaneModeDetails:
-		fallthrough
-	case contentPaneModeDetailsNoBag:
-		if !m.contentPane.HasDetails() {
-			m.contentPane.SetLoading()
-			return m, m.loadContentDetails(m.selectedFile)
-		}
-	case contentPaneModeOneLine:
-		if !m.contentPane.HasOneLine() {
-			m.contentPane.SetLoading()
-			return m, m.loadContentOneLine(m.selectedFile)
-		}
-	case contentPaneModeBase64:
-		if !m.contentPane.HasBase64() {
-			m.contentPane.SetLoading()
-			return m, m.loadContentBase64(m.selectedFile)
-		}
-	case contentPaneModeParsed:
-		if !m.contentPane.HasParsed() {
-			m.contentPane.SetLoading()
-			return m, m.loadContentParsed(m.selectedFile)
-		}
-	case contentPaneModeModulus:
-		if !m.contentPane.HasModulus() {
-			m.contentPane.SetLoading()
-			return m, m.loadContentModulus(m.selectedFile)
-		}
-	case contentPaneModeDERBase64:
-		if !m.contentPane.HasDERBase64() {
-			m.contentPane.SetLoading()
-			return m, m.loadDerivedDERBase64(m.selectedFile)
-		}
-	case contentPaneModePFXBase64:
-		if !m.contentPane.HasPFXBase64() {
-			if strings.TrimSpace(m.autoMatchedKeyPath) == "" {
-				m.contentPane.SetPFXBase64Error("No matching key found in directory (needed for PFX preview).")
-				return m, nil
-			}
-			m.contentPane.SetLoading()
-			return m, m.loadDerivedPFXBase64(m.selectedFile, m.autoMatchedKeyPath)
-		}
-	}
-
-	return m, nil
+	return m, cmd
 }

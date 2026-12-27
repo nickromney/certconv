@@ -11,238 +11,270 @@ func (m Model) updateWindowSize(msg tea.WindowSizeMsg) (tea.Model, tea.Cmd) {
 	m.width = msg.Width
 	m.height = msg.Height
 	m.layoutPanes()
-	if m.showHelp {
-		m.helpPane.SetContent(m.helpText())
-	}
+	m.refreshHelp()
 	return m, nil
 }
 
+// updateKey offers a key to each layer in turn, front to back. The first one
+// that handles it ends the search. That settles what a key does if the user has
+// bound one that is also built in.
 func (m Model) updateKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
-	// Non-sticky toasts dismiss on any key. Sticky toasts require Esc.
-	if m.toastText != "" {
-		if m.toastSticky {
-			if msg.String() == "esc" || (msg.String() == "o" && strings.TrimSpace(m.opensslCommandText) != "") {
-				m.dismissToast()
-				return m, nil
-			}
-		} else {
-			m.toastText = ""
-		}
+	if next, cmd, handled := m.updateOverlayKey(msg); handled {
+		return next, cmd
 	}
 
-	if m.input.active() {
-		return m.handleInputKey(msg)
-	}
+	key := msg.String()
+	m.maybeClearQuitPrompt(key)
+	m.maybeClearCopyStatus(key)
 
-	// Floating picker traps focus until Enter (select) or Esc (close).
-	if m.fzfPanel.visible {
-		return m, m.fzfPanel.Update(msg, m.fzfListHeight())
-	}
-
-	// Action panel takes priority when visible.
-	if m.actionPanel.visible {
-		switch msg.String() {
-		case "u":
-			m.actionPanel.Hide()
-			m.showHelp = !m.showHelp
-			if m.showHelp {
-				m.focused = PaneContent
-				m.helpPane.SetContent(m.helpText())
-			}
-			return m, nil
-		case "o":
-			m.actionPanel.Hide()
-			return m.showOpenSSLCommand()
-		}
-		return m, m.actionPanel.Update(msg)
-	}
-
-	m.maybeClearQuitPrompt(msg.String())
-	m.maybeClearCopyStatus(msg.String())
-
-	switch msg.String() {
-	case "ctrl+c":
+	if key == "ctrl+c" || (key == "q" && m.quitArmed) {
 		return m, tea.Quit
-	case "q":
-		if m.quitArmed {
-			return m, tea.Quit
-		}
+	}
+	if key == "q" {
 		m.armQuitPrompt()
 		return m, nil
+	}
+	if m.updateLayoutKey(key) {
+		return m, nil
+	}
+	if next, cmd, handled := m.updateCommandKey(key); handled {
+		return next, cmd
+	}
+	if next, ok := m.viewStep(key); ok {
+		return m.cycleContentPane(next)
+	}
+	return m.updateFocusedPane(msg)
+}
 
+// updateOverlayKey handles a key for whatever is drawn over the panes: a toast,
+// an input prompt, the file picker or the action panel. All but a toast that
+// goes away by itself keep every key to themselves.
+func (m *Model) updateOverlayKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
+	key := msg.String()
+
+	// Non-sticky toasts dismiss on any key. Sticky toasts require Esc.
+	if m.toastText != "" {
+		if !m.toastSticky {
+			m.toastText = ""
+		} else if key == "esc" || (key == "o" && strings.TrimSpace(m.opensslCommandText) != "") {
+			m.dismissToast()
+			return *m, nil, true
+		}
+	}
+
+	switch {
+	case m.input.active():
+		next, cmd := m.handleInputKey(msg)
+		return next, cmd, true
+	case m.fzfPanel.visible:
+		cmd := m.fzfPanel.Update(msg, m.fzfListHeight())
+		return *m, cmd, true
+	case !m.actionPanel.visible:
+		return *m, nil, false
+	}
+
+	switch key {
+	case "u":
+		m.actionPanel.Hide()
+		m.toggleHelp()
+		return *m, nil, true
+	case "o":
+		m.actionPanel.Hide()
+		next, cmd := m.showOpenSSLCommand()
+		return next, cmd, true
+	}
+	cmd := m.actionPanel.Update(msg)
+	return *m, cmd, true
+}
+
+// updateLayoutKey handles the keys that zoom, resize and focus panes.
+func (m *Model) updateLayoutKey(key string) bool {
+	if key != "z" {
+		if file, summary := m.resizeStep(key); file != 0 || summary != 0 {
+			m.resizePanes(file, summary)
+			return true
+		}
+	}
+	switch key {
 	case "z":
 		m.zoomContent = !m.zoomContent
 		if m.zoomContent {
 			m.focused = PaneContent
 		}
 		m.layoutPanes()
-		if m.showHelp {
-			m.helpPane.SetContent(m.helpText())
-		}
-		return m, nil
-
-	case "ctrl+left":
-		m.filePanePct = clampInt(m.filePanePct-2, 5, 95, 28)
-		m.layoutPanes()
-		return m, nil
-	case "ctrl+right":
-		m.filePanePct = clampInt(m.filePanePct+2, 5, 95, 28)
-		m.layoutPanes()
-		return m, nil
-	case "ctrl+up":
-		m.summaryPanePct = clampInt(m.summaryPanePct+2, 5, 95, 38)
-		m.layoutPanes()
-		return m, nil
-	case "ctrl+down":
-		m.summaryPanePct = clampInt(m.summaryPanePct-2, 5, 95, 38)
-		m.layoutPanes()
-		return m, nil
-	case m.keyResizeFileLess:
-		m.filePanePct = clampInt(m.filePanePct-2, 5, 95, 28)
-		m.layoutPanes()
-		return m, nil
-	case m.keyResizeFileMore:
-		m.filePanePct = clampInt(m.filePanePct+2, 5, 95, 28)
-		m.layoutPanes()
-		return m, nil
-	case m.keyResizeSummaryMore:
-		m.summaryPanePct = clampInt(m.summaryPanePct+2, 5, 95, 38)
-		m.layoutPanes()
-		return m, nil
-	case m.keyResizeSummaryLess:
-		m.summaryPanePct = clampInt(m.summaryPanePct-2, 5, 95, 38)
-		m.layoutPanes()
-		return m, nil
-
+		m.refreshHelp()
 	case "tab":
 		m.focused = m.focused.Next()
-		return m, nil
-
 	case "shift+tab":
 		m.focused = m.focused.Prev()
-		return m, nil
-
 	case "1":
 		m.focused = PaneFiles
-		return m, nil
-
 	case "2":
 		m.focused = PaneInfo
-		return m, nil
-
 	case "3":
 		m.focused = PaneContent
-		return m, nil
+	default:
+		return false
+	}
+	return true
+}
 
+// resizeStep gives the change in the file pane's width and the summary pane's
+// height, in percentage points, that key asks for.
+func (m *Model) resizeStep(key string) (file, summary int) {
+	switch key {
+	case "ctrl+left":
+		return -2, 0
+	case "ctrl+right":
+		return +2, 0
+	case "ctrl+up":
+		return 0, +2
+	case "ctrl+down":
+		return 0, -2
+	case m.keyResizeFileLess:
+		return -2, 0
+	case m.keyResizeFileMore:
+		return +2, 0
+	case m.keyResizeSummaryMore:
+		return 0, +2
+	case m.keyResizeSummaryLess:
+		return 0, -2
+	}
+	return 0, 0
+}
+
+func (m *Model) resizePanes(filePct, summaryPct int) {
+	if filePct != 0 {
+		m.filePanePct = clampInt(m.filePanePct+filePct, 5, 95, 28)
+	}
+	if summaryPct != 0 {
+		m.summaryPanePct = clampInt(m.summaryPanePct+summaryPct, 5, 95, 38)
+	}
+	m.layoutPanes()
+}
+
+// updateCommandKey handles the keys that do something whichever pane has focus.
+func (m *Model) updateCommandKey(key string) (tea.Model, tea.Cmd, bool) {
+	var cmd tea.Cmd
+	switch key {
 	case m.keyCopy:
-		if m.toastSticky && strings.TrimSpace(m.opensslCommandText) != "" {
-			return m, m.copyToClipboardStatusCmd(m.opensslCommandText, "Output command")
-		}
-		switch m.focused {
-		case PaneFiles:
-			if path := m.filePane.CurrentEntryPath(); path != "" {
-				return m, m.copyToClipboardCmd(path, "Path")
-			}
-		case PaneInfo:
-			if m.infoPane.CanCopy() {
-				return m, m.copyToClipboardCmd(m.infoPane.CopyText(), "Summary")
-			}
-		case PaneContent:
-			if m.selectedFile != "" && m.contentPane.CanCopy() {
-				label := m.contentPane.Mode().CopyLabel()
-				return m, m.copyToClipboardCmd(m.contentPane.CopyText(), label)
-			}
-		}
-		return m, nil
-
+		cmd = m.copyFocused()
 	case "a", "?":
-		return m.toggleReadOnlyActions()
-
+		next, cmd := m.toggleReadOnlyActions()
+		return next, cmd, true
 	case "u":
-		m.showHelp = !m.showHelp
-		if m.showHelp {
-			m.focused = PaneContent
-			m.helpPane.SetContent(m.helpText())
-		}
-		return m, nil
-
+		m.toggleHelp()
 	case "o":
-		return m.showOpenSSLCommand()
-
+		next, cmd := m.showOpenSSLCommand()
+		return next, cmd, true
 	case "esc":
+		if !m.quitArmed && !m.showHelp {
+			return *m, nil, false
+		}
 		if m.quitArmed {
 			m.disarmQuitPrompt()
-			return m, nil
-		}
-		if m.showHelp {
-			m.showHelp = false
-			return m, nil
-		}
-
-	case "f", "@":
-		return m.openFZFPicker()
-
-	case "v":
-		showAll := m.filePane.ToggleShowAll()
-		if m.selectedFile != "" {
-			m.filePane.SelectFile(m.selectedFile)
-		}
-		if showAll {
-			m.statusMsg = "Files: showing all files (including hidden)"
 		} else {
-			m.statusMsg = "Files: showing cert/key file types only"
+			m.showHelp = false
 		}
-		m.statusIsErr = false
-		m.statusAutoClearOnNav = false
-		return m, nil
-
+	case "f", "@":
+		next, cmd := m.openFZFPicker()
+		return next, cmd, true
+	case "v":
+		m.toggleShowAllFiles()
 	case "t":
 		m.cycleTheme(true)
-		if m.showHelp {
-			m.helpPane.SetContent(m.helpText())
-		}
+		m.refreshHelp()
 		// Keep the message short; the theme name is always shown in the status bar.
-		m.statusMsg = "Theme changed"
-		m.statusIsErr = false
-		m.statusAutoClearOnNav = false
-		return m, nil
-
+		m.setKeyStatus("Theme changed", false)
 	case "T":
-		m.statusMsg = "TUI is read-only: saving theme is disabled"
-		m.statusIsErr = true
-		m.statusAutoClearOnNav = true
-		return m, nil
+		m.setKeyStatus("TUI is read-only: saving theme is disabled", true)
+	default:
+		return *m, nil, false
 	}
+	return *m, cmd, true
+}
 
-	// When the output-command toast is visible, treat view-cycling keys as pane-3
-	// actions regardless of the focused pane so the command preview tracks.
-	if m.toastSticky && strings.TrimSpace(m.opensslCommandText) != "" {
-		switch msg.String() {
-		case m.keyNextView, "l", "right":
-			return m.cycleContentPane(true)
-		case m.keyPrevView, "h", "left":
-			return m.cycleContentPane(false)
+// viewStep says whether key moves to the next view (true) or the previous one,
+// and whether it does either.
+func (m *Model) viewStep(key string) (next, ok bool) {
+	// When the output-command toast is visible, view-cycling keys act on pane 3
+	// whichever pane is focused, so the command preview tracks.
+	if m.focused != PaneContent && !m.showingOutputCommand() {
+		return false, false
+	}
+	switch key {
+	case m.keyNextView:
+		return true, true
+	case m.keyPrevView:
+		return false, true
+	case "l", "right":
+		return true, true
+	case "h", "left":
+		return false, true
+	}
+	return false, false
+}
+
+func (m *Model) showingOutputCommand() bool {
+	return m.toastSticky && strings.TrimSpace(m.opensslCommandText) != ""
+}
+
+// copyFocused copies what the focused pane shows, or the output command if that
+// is on screen.
+func (m *Model) copyFocused() tea.Cmd {
+	if m.showingOutputCommand() {
+		return m.copyToClipboardStatusCmd(m.opensslCommandText, "Output command")
+	}
+	switch m.focused {
+	case PaneFiles:
+		if path := m.filePane.CurrentEntryPath(); path != "" {
+			return m.copyToClipboardCmd(path, "Path")
+		}
+	case PaneInfo:
+		if m.infoPane.CanCopy() {
+			return m.copyToClipboardCmd(m.infoPane.CopyText(), "Summary")
+		}
+	case PaneContent:
+		if m.selectedFile != "" && m.contentPane.CanCopy() {
+			return m.copyToClipboardCmd(m.contentPane.CopyText(), m.contentPane.CopyLabel())
 		}
 	}
+	return nil
+}
 
-	if m.focused == PaneContent {
-		switch msg.String() {
-		case m.keyNextView:
-			return m.cycleContentPane(true)
-		case m.keyPrevView:
-			return m.cycleContentPane(false)
-		case "l":
-			return m.cycleContentPane(true)
-		case "h":
-			return m.cycleContentPane(false)
-		case "right":
-			return m.cycleContentPane(true)
-		case "left":
-			return m.cycleContentPane(false)
-		}
+func (m *Model) toggleHelp() {
+	m.showHelp = !m.showHelp
+	if m.showHelp {
+		m.focused = PaneContent
+		m.helpPane.SetContent(m.helpText())
 	}
+}
 
-	return m.updateFocusedPane(msg)
+// refreshHelp redraws the help text, which depends on the layout and the theme.
+func (m *Model) refreshHelp() {
+	if m.showHelp {
+		m.helpPane.SetContent(m.helpText())
+	}
+}
+
+func (m *Model) toggleShowAllFiles() {
+	showAll := m.filePane.ToggleShowAll()
+	if m.selectedFile != "" {
+		m.filePane.SelectFile(m.selectedFile)
+	}
+	if showAll {
+		m.setKeyStatus("Files: showing all files (including hidden)", false)
+	} else {
+		m.setKeyStatus("Files: showing cert/key file types only", false)
+	}
+}
+
+// setKeyStatus shows the outcome of a key. An error goes at the next key that
+// moves around.
+func (m *Model) setKeyStatus(text string, isErr bool) {
+	m.statusMsg = text
+	m.statusIsErr = isErr
+	m.statusAutoClearOnNav = isErr
 }
 
 func (m Model) toggleReadOnlyActions() (tea.Model, tea.Cmd) {
@@ -254,9 +286,7 @@ func (m Model) toggleReadOnlyActions() (tea.Model, tea.Cmd) {
 		}
 		m.actionPanel.SetActions(m.selectedType)
 		if len(m.actionPanel.actions) == 0 {
-			m.statusMsg = "No read-only actions for this file type"
-			m.statusIsErr = true
-			m.statusAutoClearOnNav = true
+			m.setKeyStatus("No read-only actions for this file type", true)
 			return m, nil
 		}
 		m.actionPanel.Toggle()
@@ -265,9 +295,7 @@ func (m Model) toggleReadOnlyActions() (tea.Model, tea.Cmd) {
 
 	path := m.filePane.CurrentFilePath()
 	if path == "" {
-		m.statusMsg = "Select a file first to show actions"
-		m.statusIsErr = true
-		m.statusAutoClearOnNav = true
+		m.setKeyStatus("Select a file first to show actions", true)
 		return m, nil
 	}
 
@@ -278,9 +306,7 @@ func (m Model) toggleReadOnlyActions() (tea.Model, tea.Cmd) {
 	}
 	next.actionPanel.SetActions(next.selectedType)
 	if len(next.actionPanel.actions) == 0 {
-		next.statusMsg = "No read-only actions for this file type"
-		next.statusIsErr = true
-		next.statusAutoClearOnNav = true
+		next.setKeyStatus("No read-only actions for this file type", true)
 		return next, cmd
 	}
 	next.actionPanel.Toggle()

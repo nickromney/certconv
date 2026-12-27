@@ -68,7 +68,7 @@ func TestSummaryFromBytes_PublicKeys(t *testing.T) {
 		{"nothing usable", "key.pub", slices.Concat(corrupt, corruptRSA), "", ""},
 		{"empty", "key.pub", nil, "", ""},
 	} {
-		s, err := SummaryFromBytesWithPassword(tc.name, tc.data, "")
+		s, err := summaryInProcess(tc.name, tc.data, "")
 		if err != nil {
 			t.Errorf("%s: %v", tc.label, err)
 			continue

@@ -402,3 +402,14 @@ func TestOrderChain_RejectsACorruptCertificateBlock(t *testing.T) {
 		t.Fatalf("got %v, want a parse error", err)
 	}
 }
+
+// chain writes a certificate block back as it was, RFC 1421 headers included.
+func TestOrderChain_KeepsPEMHeaders(t *testing.T) {
+	root := issue(t, "root", nil, issueOptions{ca: true})
+	block := &pem.Block{Type: "CERTIFICATE", Headers: map[string]string{"Comment": "issued by ops"}, Bytes: root.cert.Raw}
+	want := pem.EncodeToMemory(block)
+	_, got, err := OrderChainFromPEM(want)
+	if err != nil || string(got) != string(want) {
+		t.Errorf("got %v\n%s\nwant\n%s", err, got, want)
+	}
+}

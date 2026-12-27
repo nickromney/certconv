@@ -5,12 +5,16 @@ linters:
   enable:
     - depguard
     - errcheck
+    - gocyclo
     - govet
     - ineffassign
     - misspell
     - staticcheck
     - unused
   settings:
+    # A function that scores above this is doing more than one job: split it.
+    gocyclo:
+      min-complexity: 15
     # Layering: cert (engine) and config are leaves; cli and tui sit beside
     # each other; only cmd/ wires them together.
     depguard:
@@ -56,6 +60,11 @@ linters:
         - fmt.Fprintf
         - fmt.Fprintln
         - (io.Writer).Write
+  exclusions:
+    rules:
+      # A test reads top to bottom, however many things it checks.
+      - path: _test\.go
+        linters: [gocyclo]
 
 formatters:
   enable:

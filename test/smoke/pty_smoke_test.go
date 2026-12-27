@@ -125,8 +125,11 @@ func TestSmoke_TUIStartsDrawsAndQuits(t *testing.T) {
 		t.Fatalf("send SIGINT: %v", err)
 	}
 
-	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
+	done := make(chan struct{})
+	go func() {
+		_ = cmd.Wait()
+		close(done)
+	}()
 	select {
 	case <-done:
 		// Exit status after SIGINT varies (interrupt is reported as an

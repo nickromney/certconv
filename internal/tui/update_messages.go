@@ -40,32 +40,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case FileSelectedMsg:
 		return m.updateFileSelected(msg)
 
-	case FileContentMsg:
-		m.updateFileContent(msg)
-		return m, nil
-
-	case ContentOneLineMsg:
-		m.updateContentOneLine(msg)
-		return m, nil
-
-	case ContentBase64Msg:
-		m.updateContentBase64(msg)
-		return m, nil
-
-	case ContentDERBase64Msg:
-		m.updateContentDERBase64(msg)
-		return m, nil
-
-	case ContentPFXBase64Msg:
-		m.updateContentPFXBase64(msg)
-		return m, nil
-
-	case ContentModulusMsg:
-		m.updateContentModulus(msg)
-		return m, nil
-
-	case ContentParsedMsg:
-		m.updateContentParsed(msg)
+	case viewLoadedMsg:
+		m.updateViewLoaded(msg)
 		return m, nil
 
 	case CertSummaryMsg:
@@ -78,10 +54,6 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.updateActionResult(msg)
 		return m, nil
 
-	case ContentDetailsMsg:
-		m.updateContentDetails(msg)
-		return m, nil
-
 	case AutoKeyMatchMsg:
 		cmd := m.updateAutoKeyMatch(msg)
 		return m, cmd
@@ -91,27 +63,31 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case ToastMsg:
-		m.toastText = msg.Text
-		m.toastSticky = msg.Sticky
-		m.statusMsg = msg.Text
-		m.statusIsErr = false
-		m.statusAutoClearOnNav = !msg.Sticky
-		if msg.Sticky {
-			return m, nil
-		}
-		return m, tea.Tick(1500*time.Millisecond, func(time.Time) tea.Msg {
-			return ToastDismissMsg{}
-		})
+		return m.updateToast(msg)
 
 	case ToastDismissMsg:
-		if m.toastSticky {
-			return m, nil
+		if !m.toastSticky {
+			m.toastText = ""
 		}
-		m.toastText = ""
 		return m, nil
 	}
 
 	return m, nil
+}
+
+// updateToast shows a toast, and dismisses it after a moment unless it is sticky.
+func (m Model) updateToast(msg ToastMsg) (tea.Model, tea.Cmd) {
+	m.toastText = msg.Text
+	m.toastSticky = msg.Sticky
+	m.statusMsg = msg.Text
+	m.statusIsErr = false
+	m.statusAutoClearOnNav = !msg.Sticky
+	if msg.Sticky {
+		return m, nil
+	}
+	return m, tea.Tick(1500*time.Millisecond, func(time.Time) tea.Msg {
+		return ToastDismissMsg{}
+	})
 }
 
 func (m Model) updateFileFocused(msg FileFocusedMsg) (tea.Model, tea.Cmd) {
@@ -158,98 +134,29 @@ func (m Model) updateFileSelected(msg FileSelectedMsg) (tea.Model, tea.Cmd) {
 	m.loadCancel = cancel
 
 	m.selectedFile = path
+	m.selection++
 	m.selectedType = cert.FileTypeUnknown
 	m.autoMatchedKeyPath = ""
 	m.statusMsg = ""
 	m.infoPane.SetAutoKeyStatus("")
-	m.contentPane.ResetForFile()
-	m.contentPane.SetMode(contentPaneModeContent)
-	m.contentPane.SetLoading()
+	in := m.viewInputs(path, m.selectedType)
+	if m.eagerViews {
+		if ft, err := cert.DetectType(path); err == nil {
+			in.fileType = ft
+		}
+	}
+	load := m.contentPane.selectFile(in, m.eagerViews)
 	m.infoPane.SetLoading()
 	m.syncOpenSSLToastForContext()
 
-	cmds := []tea.Cmd{
-		m.loadFileContent(path),
-		m.loadCertSummary(path),
-	}
-
-	if m.eagerViews {
-		// Pre-generate alternative views so pane 3 is ready immediately.
-		cmds = append(cmds,
-			m.loadContentOneLine(path),
-			m.loadContentBase64(path),
-		)
-		if ft, err := cert.DetectType(path); err == nil {
-			switch ft {
-			case cert.FileTypeCert, cert.FileTypeCombined, cert.FileTypeDER, cert.FileTypePublicKey:
-				cmds = append(cmds, m.loadContentDetails(path))
-			}
-			switch ft {
-			case cert.FileTypeCert, cert.FileTypeCombined:
-				cmds = append(cmds, m.loadDerivedDERBase64(path))
-			}
-		}
-	}
-
-	return m, tea.Batch(cmds...)
-}
-
-func (m *Model) updateFileContent(msg FileContentMsg) {
-	// Ignore stale results.
-	if msg.Path == "" || msg.Path != m.selectedFile {
-		return
-	}
-
-	if msg.Err != nil {
-		m.contentPane.SetContent("Error", msg.Err.Error())
-		return
-	}
-
-	name := filepath.Base(msg.Path)
-	m.contentPane.SetContent(name, msg.Content)
-}
-
-// applyDerived routes an on-demand view's result to its setter.
-func (m *Model) applyDerived(path, text string, err error, set, setErr func(string)) {
-	// Ignore stale results.
-	if path == "" || path != m.selectedFile {
-		return
-	}
-	if err != nil {
-		setErr(err.Error())
-		return
-	}
-	set(text)
-}
-
-func (m *Model) updateContentOneLine(msg ContentOneLineMsg) {
-	set := func(text string) { m.contentPane.SetOneLineWithMeta(text, msg.AlreadySingleLine) }
-	m.applyDerived(msg.Path, msg.Text, msg.Err, set, m.contentPane.SetOneLineError)
-}
-
-func (m *Model) updateContentBase64(msg ContentBase64Msg) {
-	m.applyDerived(msg.Path, msg.Text, msg.Err, m.contentPane.SetBase64, m.contentPane.SetBase64Error)
-}
-
-func (m *Model) updateContentDERBase64(msg ContentDERBase64Msg) {
-	m.applyDerived(msg.Path, msg.Text, msg.Err, m.contentPane.SetDERBase64, m.contentPane.SetDERBase64Error)
-}
-
-func (m *Model) updateContentPFXBase64(msg ContentPFXBase64Msg) {
-	m.applyDerived(msg.Path, msg.Text, msg.Err, m.contentPane.SetPFXBase64, m.contentPane.SetPFXBase64Error)
-}
-
-func (m *Model) updateContentParsed(msg ContentParsedMsg) {
-	m.applyDerived(msg.Path, msg.Text, msg.Err, m.contentPane.SetParsed, m.contentPane.SetParsedError)
-}
-
-func (m *Model) updateContentModulus(msg ContentModulusMsg) {
-	m.applyDerived(msg.Path, msg.Text, msg.Err, m.contentPane.SetModulus, m.contentPane.SetModulusError)
+	return m, tea.Batch(load, m.loadCertSummary(path))
 }
 
 func (m Model) updateCertSummary(msg CertSummaryMsg) (tea.Model, tea.Cmd) {
-	// Ignore stale results.
-	if msg.Path == "" || msg.Path != m.selectedFile {
+	// Ignore stale results: for another file, for an earlier selection of this
+	// one, or loaded before the password now held was entered.
+	if msg.Path == "" || msg.Path != m.selectedFile || msg.Selection != m.selection ||
+		msg.Password != m.pfxPassword(msg.Path) {
 		return m, nil
 	}
 
@@ -262,7 +169,7 @@ func (m Model) updateCertSummary(msg CertSummaryMsg) (tea.Model, tea.Cmd) {
 		}
 
 		if cert.IsPFXIncorrectPassword(msg.Err) && msg.Summary != nil {
-			m.infoPane.SetSummaryWithInlineError(msg.Summary, "PFX password required (cycle to Details to enter password, or press ? -> Extract to PEM).")
+			m.infoPane.SetSummaryWithInlineError(msg.Summary, "PFX password required (cycle to Details to enter password).")
 			return m, nil
 		}
 
@@ -295,8 +202,9 @@ func (m Model) updateCertSummary(msg CertSummaryMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m *Model) updateAutoKeyMatch(msg AutoKeyMatchMsg) tea.Cmd {
-	// Ignore stale results.
-	if msg.CertPath == "" || msg.CertPath != m.selectedFile {
+	// Ignore stale results: for another file, or for an earlier selection of
+	// this one, whose cancelled search would otherwise clear the current match.
+	if msg.CertPath == "" || msg.CertPath != m.selectedFile || msg.Selection != m.selection {
 		return nil
 	}
 
@@ -313,14 +221,7 @@ func (m *Model) updateAutoKeyMatch(msg AutoKeyMatchMsg) tea.Cmd {
 	m.autoMatchedKeyPath = msg.KeyPath
 	m.infoPane.SetAutoKeyStatus("Key: " + filepath.Base(msg.KeyPath) + " (matches)")
 
-	// If this is a cert file, eagerly generate PFX preview now that we have a key.
-	switch m.selectedType {
-	case cert.FileTypeCert, cert.FileTypeCombined:
-		if !m.contentPane.HasPFXBase64() {
-			return m.loadDerivedPFXBase64(m.selectedFile, msg.KeyPath)
-		}
-	}
-	return nil
+	return m.contentPane.invalidate(needsKey, m.viewInputs(m.selectedFile, m.selectedType))
 }
 
 func (m Model) autoMatchEnabled() bool {
@@ -330,7 +231,7 @@ func (m Model) autoMatchEnabled() bool {
 func (m Model) autoMatchKeyCmd(certPath string) tea.Cmd {
 	return func() tea.Msg {
 		keyPath, err := m.engine.FindMatchingKey(m.ctx(), certPath)
-		return AutoKeyMatchMsg{CertPath: certPath, KeyPath: keyPath, Err: err}
+		return AutoKeyMatchMsg{CertPath: certPath, Selection: m.selection, KeyPath: keyPath, Err: err}
 	}
 }
 
@@ -358,39 +259,23 @@ func (m *Model) updateActionResult(msg ActionResultMsg) {
 	m.contentPane.SetLastAction(text, msg.IsErr)
 }
 
-func (m *Model) updateContentDetails(msg ContentDetailsMsg) {
-	// Ignore stale results.
-	if msg.Path == "" || msg.Path != m.selectedFile {
+func (m *Model) updateViewLoaded(msg viewLoadedMsg) {
+	if !m.contentPane.finish(msg) || !cert.IsPFXIncorrectPassword(msg.err) {
 		return
 	}
-
-	if msg.Err != nil {
-		if cert.IsPFXIncorrectPassword(msg.Err) {
-			// Only prompt when the user explicitly tries to view details (pane 3).
-			if m.focused == PaneContent && (m.contentPane.Mode() == contentPaneModeDetails || m.contentPane.Mode() == contentPaneModeDetailsNoBag) {
-				if m.pfxPassword(msg.Path) == "" {
-					if m.pfxEmptyRejected == nil {
-						m.pfxEmptyRejected = map[string]bool{}
-					}
-					m.pfxEmptyRejected[msg.Path] = true
-				}
-				note := "Incorrect password. Try again or press esc."
-				if m.pfxPassword(msg.Path) == "" {
-					note = "Empty password didn't work. Enter password or press esc."
-				}
-				m.beginPFXPasswordPrompt(msg.Path, note)
-				m.contentPane.SetDetails("PFX password required")
-				return
-			}
-
-			m.contentPane.SetDetails("PFX password required (cycle to Details in pane 3 to enter password, or press ? -> Extract to PEM).")
-			return
+	// Only prompt when the user explicitly tries to view details (pane 3).
+	if m.focused != PaneContent || msg.view != contentPaneModeDetails || m.contentPane.Mode().loadedBy() != msg.view {
+		return
+	}
+	note := "Incorrect password. Try again or press esc."
+	if m.pfxPassword(m.selectedFile) == "" {
+		if m.pfxEmptyRejected == nil {
+			m.pfxEmptyRejected = map[string]bool{}
 		}
-		m.contentPane.SetDetails(msg.Err.Error())
-		return
+		m.pfxEmptyRejected[m.selectedFile] = true
+		note = "Empty password didn't work. Enter password or press esc."
 	}
-
-	m.contentPane.SetDetails(msg.Details.RawText)
+	m.beginPFXPasswordPrompt(m.selectedFile, note)
 }
 
 func (m *Model) updateStatus(msg StatusMsg) {

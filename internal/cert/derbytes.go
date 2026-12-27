@@ -34,10 +34,7 @@ func (e *Engine) DERBytes(ctx context.Context, path, password, keyPassword strin
 		if err != nil {
 			return nil, err
 		}
-		return viaTempDir("certconv-quick-pfx-*", "from-pfx.pem", func(pemPath string) ([]byte, error) {
-			if err := os.WriteFile(pemPath, pemOut, 0o600); err != nil {
-				return nil, err
-			}
+		return viaPEMFile(pemOut, func(pemPath string) ([]byte, error) {
 			return e.CertDER(ctx, pemPath)
 		})
 	case FileTypeBase64:

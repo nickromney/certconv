@@ -1,6 +1,7 @@
 package cert
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // fakeOpenSSL puts a script named openssl first on PATH. It records its
@@ -122,6 +124,99 @@ func TestOSExecutor_HandsSecretsToTheChildOnDescriptorsOnly(t *testing.T) {
 			t.Errorf("got %q, %q, %v", stdout, stderr, err)
 		}
 	})
+}
+
+// A secret larger than a pipe's buffer must neither block the caller nor be
+// cut short, whether or not openssl reads it.
+func TestOSExecutor_ASecretLargerThanThePipeBufferDoesNotHang(t *testing.T) {
+	big := bytes.Repeat([]byte("x"), 1<<20)
+	for label, reads := range map[string]string{"openssl reads it": "1", "openssl ignores it": ""} {
+		t.Run(label, func(t *testing.T) {
+			record := fakeOpenSSL(t)
+			t.Setenv("FAKE_READ_FDS", reads)
+			done := make(chan error, 1)
+			go func() {
+				_, _, err := (&OSExecutor{}).RunWithExtraFiles(context.Background(), []ExtraFile{{Data: big}, {Data: big}}, "pkcs12")
+				done <- err
+			}()
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Fatal(err)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("still blocked after 10s")
+			}
+			if reads == "" {
+				return
+			}
+			for _, name := range []string{"fd3", "fd4"} {
+				if got, _ := recorded(t, record, name); got != string(big)+"\n" {
+					t.Errorf("%s: child read %d bytes, want %d", name, len(got), len(big)+1)
+				}
+			}
+		})
+	}
+}
+
+// The caller owns the bytes of a secret and may reuse or wipe them once the call
+// returns, however it ended. No writer may still be reading them then.
+func TestOSExecutor_NothingUsesASecretAfterTheCallReturns(t *testing.T) {
+	// Longer than a pipe buffer, and ending in a newline so that it is written
+	// from the caller's own memory and not from a copy.
+	secret := func() []byte { return append(bytes.Repeat([]byte("x"), 1<<20), '\n') }
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	for label, tc := range map[string]struct {
+		ctx     context.Context
+		script  string // what openssl does; "" means it is not installed
+		wantErr bool
+	}{
+		"openssl is not installed":           {ctx: context.Background(), wantErr: true},
+		"cancelled before openssl starts":    {ctx: cancelled, script: "exit 0", wantErr: true},
+		"openssl reads it all":               {ctx: context.Background(), script: "cat <&3 >/dev/null; cat <&4 >/dev/null"},
+		"openssl reads none":                 {ctx: context.Background(), script: "exit 0"},
+		"openssl fails part way":             {ctx: context.Background(), script: "head -c 10 <&3 >/dev/null; exit 1", wantErr: true},
+		"a process openssl left has it open": {ctx: context.Background(), script: "sleep 5 >/dev/null 2>&1 & exit 0"},
+	} {
+		t.Run(label, func(t *testing.T) {
+			if runtime.GOOS == "windows" {
+				t.Skip("needs a POSIX shell and inherited file descriptors")
+			}
+			bin := t.TempDir()
+			path := bin
+			if tc.script != "" {
+				if err := os.WriteFile(filepath.Join(bin, "openssl"), []byte("#!/bin/sh\n"+tc.script+"\n"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				path += string(os.PathListSeparator) + os.Getenv("PATH")
+			}
+			t.Setenv("PATH", path)
+
+			files := []ExtraFile{{Data: secret()}, {Data: secret()}}
+			start := time.Now()
+			_, _, err := (&OSExecutor{}).RunWithExtraFiles(tc.ctx, files, "pkcs12")
+			// The race detector reports this if a writer is still running.
+			for _, f := range files {
+				clear(f.Data)
+			}
+
+			stacks := make([]byte, 1<<20)
+			stacks = stacks[:runtime.Stack(stacks, true)]
+			for _, stack := range strings.Split(string(stacks), "\n\n") {
+				if strings.Contains(stack, "RunWithExtraFiles") && strings.Contains(stack, "Write") {
+					t.Errorf("still writing a secret:\n%s", stack)
+				}
+			}
+			if (err != nil) != tc.wantErr {
+				t.Errorf("err = %v, want an error: %v", err, tc.wantErr)
+			}
+			if took := time.Since(start); took > 4*time.Second {
+				t.Errorf("returned after %v", took)
+			}
+		})
+	}
 }
 
 // docs/INTERNALS.md: the Windows fallback "writes each secret to a temp file

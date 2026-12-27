@@ -9,20 +9,23 @@ import (
 )
 
 // detectExts are the filename shapes both detectors special-case, plus an
-// extensionless name and a neutral extension. ".der" is left out on purpose:
-// DetectType trusts that extension without reading the file, while the bytes
-// detector only reports DER for content that parses.
-var detectExts = []string{"", ".pem", ".crt", ".key", ".pub", ".pfx", ".p12", ".b64", ".base64", ".p7b", ".p7c", ".txt"}
+// extensionless name and a neutral extension.
+var detectExts = []string{"", ".pem", ".crt", ".cer", ".der", ".key", ".pub", ".pfx", ".p12", ".b64", ".base64", ".p7b", ".p7c", ".txt"}
 
-// FuzzDetectTypeAgreement is a differential test: `certconv show` classifies
-// in-memory bytes (DetectTypeFromNameAndBytes) while the TUI and the engine
-// classify a path (DetectType). Whenever the path detector commits to a type,
-// the bytes detector must report the same one, or the CLI and the TUI describe
-// the same file differently.
+// FuzzDetectTypeAgreement compares the detector that chooses how to run a
+// command (DetectType) with the one that describes a file
+// (DetectTypeFromNameAndBytes). Whenever the first commits to a type, the
+// second must report the same one, or certconv describes a file as one thing
+// and handles it as another.
 //
-// One difference is deliberate: DetectType calls a ".key" file a key unless it
-// also holds a certificate, while the bytes detector still names a lone
-// certificate or public key it finds inside one.
+// Three differences are deliberate. DetectType calls a ".key" file a key unless
+// it also holds a certificate, while the bytes detector still names a lone
+// certificate or public key it finds inside one. DetectType calls DER it cannot
+// parse a certificate if the name says so (.der, .cer, .crt), and any .der file
+// that has no PEM in it, so that openssl is asked; the bytes detector does not
+// guess. And where DetectType says
+// unknown, the bytes detector may recognise an indented key header, DER or
+// Base64.
 func FuzzDetectTypeAgreement(f *testing.F) {
 	pair := testutil.MakeCertPair(f)
 	for _, p := range []string{pair.CertPath, pair.KeyPath} {
@@ -53,9 +56,18 @@ func FuzzDetectTypeAgreement(f *testing.F) {
 			}
 			fromBytes := DetectTypeFromNameAndBytes(path, data)
 			if fromPath == FileTypeUnknown {
-				continue // the bytes detector may additionally sniff DER/base64 content
+				switch fromBytes {
+				case FileTypeUnknown, FileTypeKey, FileTypeDER, FileTypeBase64:
+				default:
+					t.Errorf("ext %q: DetectType=%q, DetectTypeFromNameAndBytes=%q for %q", ext, fromPath, fromBytes, data)
+				}
+				continue
 			}
 			if ext == ".key" && fromPath == FileTypeKey && (fromBytes == FileTypeCert || fromBytes == FileTypePublicKey) {
+				continue
+			}
+			byName := ext == ".der" || ext == ".cer" || ext == ".crt"
+			if byName && fromPath == FileTypeDER && (fromBytes == FileTypeUnknown || fromBytes == FileTypeBase64 || fromBytes == FileTypeKey) {
 				continue
 			}
 			if fromBytes != fromPath {

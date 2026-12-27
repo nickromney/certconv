@@ -1,4 +1,4 @@
-.PHONY: all prereqs build dev build-all install clean test test-cover cover-html check vet lint deadcode mutation mutation-execute vuln verify-proofs proof-vectors fmt certs generate-local download-letsencrypt shellcheck hooks man docker alfred-workflow help
+.PHONY: all prereqs build dev build-all install clean test test-cover cover-html check vet lint deadcode mutation mutation-execute vuln verify-proofs proof-vectors fmt certs generate-local download-letsencrypt shellcheck hooks man docker docker-smoke alfred-workflow help
 
 .DEFAULT_GOAL := help
 
@@ -123,6 +123,9 @@ hooks: ## Install lefthook-managed local Git hooks
 
 docker: ## Build Docker image
 	docker build --build-arg VERSION=$(VERSION) --build-arg GIT_COMMIT=$(GIT_COMMIT) -t certconv:$(VERSION) .
+
+docker-smoke: docker ## Build the Docker image, then run certconv inside it against its own openssl
+	./scripts/docker-smoke.sh certconv:$(VERSION) $(VERSION)
 
 alfred-workflow: build ## Package the Alfred workflow into dist/
 	./scripts/build-alfred-workflow.sh

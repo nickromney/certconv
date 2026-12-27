@@ -2,6 +2,7 @@ package cert
 
 import (
 	"errors"
+	"slices"
 	"strings"
 )
 
@@ -13,4 +14,11 @@ func preferStderr(err error, stderr []byte) error {
 		return errors.New(msg)
 	}
 	return err
+}
+
+// containsAny reports whether s contains at least one of phrases.
+func containsAny(s string, phrases ...string) bool {
+	return slices.ContainsFunc(phrases, func(phrase string) bool {
+		return strings.Contains(s, phrase)
+	})
 }

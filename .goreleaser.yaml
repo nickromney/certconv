@@ -1,6 +1,10 @@
 # yaml-language-server: $schema=https://goreleaser.com/static/schema.json
 # vim: set ts=2 sw=2 tw=0 fo=cnqoj
 
+# Not used. Releases are built and published by .github/workflows/release.yml.
+# This file is kept for a possible Homebrew tap; the tap repository does not
+# exist yet, so the "brews" section below has nowhere to publish to.
+
 version: 2
 
 before:
@@ -25,7 +29,7 @@ builds:
       - goos: windows
         goarch: arm
     ldflags:
-      - -s -w -X main.version={{.Version}} -X main.commit={{.Commit}} -X main.date={{.Date}} -X main.buildSource=binaryRelease
+      - -s -w -X main.Version={{.Version}} -X main.GitCommit={{.Commit}} -X main.BuildTime={{.Date}}
 
 archives:
   - name_template: >-

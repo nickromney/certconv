@@ -9,6 +9,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/nickromney/certconv/internal/safetext"
 )
 
 // inputState holds the transient state for multi-step input prompts
@@ -103,111 +104,116 @@ func (m *Model) handleAction(id string) tea.Cmd {
 
 // processInputResult executes the action after input is collected.
 func (m Model) processInputResult(action, value string) (tea.Model, tea.Cmd) {
-	dir := m.filePane.dir
-
-	resolveInDir := func(v string) string {
-		if filepath.IsAbs(v) {
-			return v
-		}
-		return filepath.Join(dir, v)
-	}
-
 	switch action {
 	case "expiry-days":
-		daysText := strings.TrimSpace(value)
-		days, err := strconv.Atoi(daysText)
-		if err != nil || days < 0 {
-			m.input.beginWithValue("text", "Days threshold: ", daysText, "expiry-days")
-			m.input.note = "Enter a non-negative whole number"
-			return m, nil
-		}
-		return m, func() tea.Msg {
-			r, err := m.engine.Expiry(context.Background(), m.selectedFile, days)
-			if err != nil {
-				return ActionResultMsg{Message: err.Error(), Details: err.Error(), IsErr: true}
-			}
-			if r.Valid {
-				msg := fmt.Sprintf("Valid for %d more days (expires %s)", r.DaysLeft, r.ExpiryDate)
-				return ActionResultMsg{Message: msg, Details: msg}
-			}
-			msg := fmt.Sprintf("Expires within %d days! (%s)", days, r.ExpiryDate)
-			return ActionResultMsg{Message: msg, Details: msg, IsErr: true}
-		}
-
+		return m.submitExpiryDays(value)
 	case "pfx-view-password":
-		path := ""
-		if m.input.context != nil {
-			path = m.input.context["path"]
-		}
-		m.input.context = nil
-		if strings.TrimSpace(path) == "" {
-			return m, nil
-		}
-		if m.pfxPasswords == nil {
-			m.pfxPasswords = map[string]string{}
-		}
-		m.pfxPasswords[path] = value
-
-		cmds := []tea.Cmd{m.loadCertSummary(path)}
-		switch m.contentPane.Mode() {
-		case contentPaneModeDetails, contentPaneModeDetailsNoBag:
-			m.contentPane.SetLoading()
-			cmds = append(cmds, m.loadContentDetails(path))
-		}
-		return m, tea.Batch(cmds...)
-
+		return m.submitPFXPassword(value)
 	case "verify":
-		caPath := resolveInDir(value)
-		return m, func() tea.Msg {
-			r, err := m.engine.VerifyChain(context.Background(), m.selectedFile, caPath)
-			if err != nil {
-				return ActionResultMsg{Message: err.Error(), Details: err.Error(), IsErr: true}
-			}
-			if r.Valid {
-				details := r.Output
-				if strings.TrimSpace(details) == "" {
-					details = "Certificate chain verified"
-				}
-				return ActionResultMsg{Message: "Certificate chain verified", Details: details}
-			}
-			msg := "Chain verification failed"
-			if r.Details != "" {
-				msg += ": " + r.Details
-			}
-			details := r.Output
-			if strings.TrimSpace(details) == "" {
-				details = msg
-			}
-			return ActionResultMsg{Message: msg, Details: details, IsErr: true}
-		}
-
+		return m, m.verifyCmd(m.resolveInDir(value))
 	case "match-key":
-		if m.input.context == nil {
-			m.input.context = map[string]string{}
-		}
-		m.input.context["key"] = resolveInDir(value)
-		m.input.begin("password", "Private key password (empty for none): ", "match-exec")
-		return m, nil
-
+		return m.submitMatchKey(value)
 	case "match-exec":
 		keyPath := m.input.context["key"]
 		m.input.context = nil
-		keyPassword := value
-		return m, func() tea.Msg {
-			r, err := m.engine.MatchKeyToCert(context.Background(), m.selectedFile, keyPath, keyPassword)
-			if err != nil {
-				return ActionResultMsg{Message: err.Error(), Details: err.Error(), IsErr: true}
-			}
-			if r.Match {
-				msg := "Private key matches certificate"
-				return ActionResultMsg{Message: msg, Details: msg}
-			}
-			msg := "Private key does NOT match certificate"
-			return ActionResultMsg{Message: msg, Details: msg, IsErr: true}
-		}
+		return m, m.matchCmd(keyPath, value)
 	}
-
 	return m, nil
+}
+
+// resolveInDir reads a typed path as relative to the file pane's directory.
+func (m Model) resolveInDir(path string) string {
+	if filepath.IsAbs(path) {
+		return path
+	}
+	return filepath.Join(m.filePane.dir, path)
+}
+
+func (m Model) submitExpiryDays(value string) (tea.Model, tea.Cmd) {
+	daysText := strings.TrimSpace(value)
+	days, err := strconv.Atoi(daysText)
+	if err != nil || days < 0 {
+		m.input.beginWithValue("text", "Days threshold: ", daysText, "expiry-days")
+		m.input.note = "Enter a non-negative whole number"
+		return m, nil
+	}
+	return m, m.expiryCmd(days)
+}
+
+func (m Model) submitPFXPassword(password string) (tea.Model, tea.Cmd) {
+	path := m.input.context["path"]
+	m.input.context = nil
+	if strings.TrimSpace(path) == "" {
+		return m, nil
+	}
+	if m.pfxPasswords == nil {
+		m.pfxPasswords = map[string]string{}
+	}
+	m.pfxPasswords[path] = password
+
+	load := m.contentPane.invalidate(needsPassword, m.viewInputs(path, m.selectedType))
+	return m, tea.Batch(m.loadCertSummary(path), load)
+}
+
+func (m Model) submitMatchKey(value string) (tea.Model, tea.Cmd) {
+	if m.input.context == nil {
+		m.input.context = map[string]string{}
+	}
+	m.input.context["key"] = m.resolveInDir(value)
+	m.input.begin("password", "Private key password (empty for none): ", "match-exec")
+	return m, nil
+}
+
+func (m Model) expiryCmd(days int) tea.Cmd {
+	return func() tea.Msg {
+		r, err := m.engine.Expiry(context.Background(), m.selectedFile, days)
+		if err != nil {
+			return checkResult(err.Error(), "", false)
+		}
+		if r.Valid {
+			return checkResult(fmt.Sprintf("Valid for %d more days (expires %s)", r.DaysLeft, r.ExpiryDate), "", true)
+		}
+		return checkResult(fmt.Sprintf("Expires within %d days! (%s)", days, r.ExpiryDate), "", false)
+	}
+}
+
+func (m Model) verifyCmd(caPath string) tea.Cmd {
+	return func() tea.Msg {
+		r, err := m.engine.VerifyChain(context.Background(), m.selectedFile, caPath)
+		if err != nil {
+			return checkResult(err.Error(), "", false)
+		}
+		if r.Valid {
+			return checkResult("Certificate chain verified", r.Output, true)
+		}
+		msg := "Chain verification failed"
+		if r.Details != "" {
+			msg += ": " + r.Details
+		}
+		return checkResult(msg, r.Output, false)
+	}
+}
+
+func (m Model) matchCmd(keyPath, keyPassword string) tea.Cmd {
+	return func() tea.Msg {
+		r, err := m.engine.MatchKeyToCert(context.Background(), m.selectedFile, keyPath, keyPassword)
+		if err != nil {
+			return checkResult(err.Error(), "", false)
+		}
+		if r.Match {
+			return checkResult("Private key matches certificate", "", true)
+		}
+		return checkResult("Private key does NOT match certificate", "", false)
+	}
+}
+
+// checkResult reports a finished check. Without details, the message is shown in
+// their place.
+func checkResult(msg, details string, ok bool) ActionResultMsg {
+	if strings.TrimSpace(details) == "" {
+		details = msg
+	}
+	return ActionResultMsg{Message: msg, Details: details, IsErr: !ok}
 }
 
 // renderInput renders the input prompt bar.
@@ -227,7 +233,7 @@ func (m Model) renderInput() string {
 
 	note := ""
 	if strings.TrimSpace(m.input.note) != "" {
-		note = " [" + strings.TrimSpace(m.input.note) + "]"
+		note = " [" + safetext.Line(strings.TrimSpace(m.input.note)) + "]"
 	}
 
 	cursor := lipgloss.NewStyle().
@@ -235,7 +241,7 @@ func (m Model) renderInput() string {
 		Render("_")
 	cursorW := lipgloss.Width("_")
 
-	renderValue := m.input.value
+	renderValue := safetext.Line(m.input.value)
 	if m.input.mode == "password" {
 		renderValue = strings.Repeat("*", len(m.input.value))
 	}

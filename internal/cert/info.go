@@ -1,118 +1,12 @@
 package cert
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"fmt"
-	"os"
 	"strconv"
 	"strings"
 	"time"
 )
-
-// Summary returns a CertSummary for the given file.
-func (e *Engine) Summary(ctx context.Context, path string, password string) (*CertSummary, error) {
-	ft, err := DetectType(path)
-	if err != nil {
-		return nil, fmt.Errorf("detect type: %w", err)
-	}
-
-	s := &CertSummary{
-		File:     path,
-		FileType: ft,
-	}
-
-	switch ft {
-	case FileTypeP7B:
-		return e.P7BSummary(ctx, path)
-
-	case FileTypePFX:
-		// Extract cert from PFX then parse
-		extra := []ExtraFile{{Data: []byte(password)}}
-		pemOut, stderr, err := e.runPKCS12WithExtraFiles(ctx, extra,
-			"pkcs12", "-in", path, "-nokeys",
-			"-passin", fdArg(0),
-		)
-		if err != nil {
-			return s, fmt.Errorf("read pfx: %w", pfxReadError(err, stderr))
-		}
-		s, err = e.parseCertSummaryFromPEM(ctx, s, pemOut)
-		if err == nil {
-			if c, perr := ParseCertBytes(pemOut); perr == nil {
-				EnrichSummary(s, c)
-			}
-		}
-		return s, err
-
-	case FileTypeDER:
-		stdout, _, err := e.exec.Run(ctx, "x509", "-in", path, "-inform", "DER",
-			"-noout", "-subject", "-issuer", "-dates", "-serial")
-		if err != nil {
-			return s, fmt.Errorf("read der cert: %w", err)
-		}
-		parseSummaryFields(s, stdout)
-		if c, perr := ParseCertFile(path); perr == nil {
-			EnrichSummary(s, c)
-		}
-		return s, nil
-
-	case FileTypeCert, FileTypeCombined:
-		stdout, _, err := e.exec.Run(ctx, "x509", "-in", path,
-			"-noout", "-subject", "-issuer", "-dates", "-serial")
-		if err != nil {
-			return s, fmt.Errorf("read pem cert: %w", err)
-		}
-		parseSummaryFields(s, stdout)
-		if c, perr := ParseCertFile(path); perr == nil {
-			EnrichSummary(s, c)
-		}
-		return s, nil
-
-	case FileTypeKey:
-		s.KeyType = detectKeyType(path)
-		return s, nil
-
-	case FileTypePublicKey:
-		// Best-effort: OpenSSH "ssh-..." public keys are common.
-		line, err := ReadFirstNonEmptyLine(path)
-		if err == nil {
-			if pk, pkErr := ParseOpenSSHPublicKeyLine(line); pkErr == nil {
-				s.PublicKeyAlgorithm = pk.Algorithm
-				s.PublicKeyComment = pk.Comment
-			} else if hasPublicKeyMarker(path) {
-				s.PublicKeyAlgorithm = "PEM"
-			}
-		}
-		return s, nil
-
-	default:
-		return s, nil
-	}
-}
-
-// parseCertSummaryFromPEM pipes PEM bytes through x509 to extract summary fields.
-func (e *Engine) parseCertSummaryFromPEM(ctx context.Context, s *CertSummary, pemData []byte) (*CertSummary, error) {
-	// Write PEM to a temp file for openssl
-	tmp, err := os.CreateTemp("", "certconv-*.pem")
-	if err != nil {
-		return s, err
-	}
-	defer func() { _ = os.Remove(tmp.Name()) }()
-	if _, err := tmp.Write(pemData); err != nil {
-		_ = tmp.Close()
-		return s, err
-	}
-	_ = tmp.Close()
-
-	stdout, _, err := e.exec.Run(ctx, "x509", "-in", tmp.Name(),
-		"-noout", "-subject", "-issuer", "-dates", "-serial")
-	if err != nil {
-		return s, err
-	}
-	parseSummaryFields(s, stdout)
-	return s, nil
-}
 
 // PFXCertsPEM extracts all certificates from a PFX (including chain when present)
 // as PEM bytes. The password may be empty.
@@ -128,36 +22,6 @@ func (e *Engine) PFXCertsPEM(ctx context.Context, path string, password string) 
 	return stdout, nil
 }
 
-// parseSummaryFields parses openssl x509 output lines into CertSummary fields.
-func parseSummaryFields(s *CertSummary, data []byte) {
-	scanner := bufio.NewScanner(bytes.NewReader(data))
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		switch {
-		case strings.HasPrefix(line, "subject="):
-			s.Subject = strings.TrimSpace(strings.TrimPrefix(line, "subject="))
-		case strings.HasPrefix(line, "issuer="):
-			s.Issuer = strings.TrimSpace(strings.TrimPrefix(line, "issuer="))
-		case strings.HasPrefix(line, "notBefore="):
-			s.NotBefore = strings.TrimSpace(strings.TrimPrefix(line, "notBefore="))
-		case strings.HasPrefix(line, "notAfter="):
-			s.NotAfter = strings.TrimSpace(strings.TrimPrefix(line, "notAfter="))
-		case strings.HasPrefix(line, "serial="):
-			s.Serial = strings.TrimSpace(strings.TrimPrefix(line, "serial="))
-		}
-	}
-}
-
-// detectKeyType determines key type by scanning PEM headers.
-func detectKeyType(path string) KeyType {
-	f, err := os.Open(path)
-	if err != nil {
-		return KeyTypePKCS8
-	}
-	defer func() { _ = f.Close() }()
-	return detectKeyTypeIn(f)
-}
-
 // Details returns the full text output of the certificate.
 func (e *Engine) Details(ctx context.Context, path string, password string) (*CertDetails, error) {
 	ft, err := DetectType(path)
@@ -170,93 +34,80 @@ func (e *Engine) Details(ctx context.Context, path string, password string) (*Ce
 		FileType: ft,
 	}
 
-	var stdout []byte
-
 	switch ft {
 	case FileTypeP7B:
 		return e.P7BDetails(ctx, path)
-
 	case FileTypePFX:
-		extra := []ExtraFile{{Data: []byte(password)}}
-		pemOut, stderr, err := e.runPKCS12WithExtraFiles(ctx, extra,
-			"pkcs12", "-in", path, "-nokeys",
-			"-passin", fdArg(0),
-		)
-		if err != nil {
-			return d, fmt.Errorf("read pfx: %w", pfxReadError(err, stderr))
-		}
-		d.PFXCerts = pemOut
-		tmp, err := os.CreateTemp("", "certconv-*.pem")
-		if err != nil {
-			return d, err
-		}
-		defer func() { _ = os.Remove(tmp.Name()) }()
-		if _, err := tmp.Write(pemOut); err != nil {
-			_ = tmp.Close()
-			return d, err
-		}
-		_ = tmp.Close()
-		stdout, _, err = e.exec.Run(ctx, "x509", "-in", tmp.Name(), "-text", "-noout")
-		if err != nil {
-			return d, err
-		}
-
+		d.PFXCerts, d.RawText, err = e.pfxText(ctx, path, password)
 	case FileTypeDER:
-		stdout, _, err = e.exec.Run(ctx, "x509", "-in", path, "-inform", "DER", "-text", "-noout")
-		if err != nil {
-			return d, err
-		}
-
+		d.RawText, err = e.opensslText(ctx, "x509", "-in", path, "-inform", "DER", "-text", "-noout")
 	case FileTypeCert, FileTypeCombined:
-		stdout, _, err = e.exec.Run(ctx, "x509", "-in", path, "-text", "-noout")
-		if err != nil {
-			return d, err
-		}
-
+		d.RawText, err = e.opensslText(ctx, "x509", "-in", path, "-text", "-noout")
 	case FileTypePublicKey:
-		// Prefer OpenSSH formatting (common: ssh-ed25519 ...).
-		line, lerr := ReadFirstNonEmptyLine(path)
-		if lerr == nil {
-			if pk, pkErr := ParseOpenSSHPublicKeyLine(line); pkErr == nil {
-				fp, sz, fpErr := openSSHSHA256FingerprintFromBase64(pk.Base64)
-				if fpErr != nil {
-					fp = "SHA256:<unavailable>"
-				}
-
-				var b strings.Builder
-				b.WriteString("Public key (OpenSSH)\n\n")
-				b.WriteString("Algorithm: " + pk.Algorithm + "\n")
-				if strings.TrimSpace(pk.Comment) != "" {
-					b.WriteString("Comment: " + pk.Comment + "\n")
-				}
-				if fpErr == nil {
-					b.WriteString("Size: " + strconv.Itoa(sz) + " bytes\n")
-				}
-				b.WriteString("Fingerprint: " + fp + "\n\n")
-				b.WriteString("Line:\n" + pk.RawLine + "\n")
-				d.RawText = b.String()
-				return d, nil
-			}
-		}
-
-		// PEM public key: try to render using openssl.
-		if hasPublicKeyMarker(path) {
-			stdout, _, err = e.exec.Run(ctx, "pkey", "-pubin", "-in", path, "-text", "-noout")
-			if err != nil {
-				return d, err
-			}
-			d.RawText = string(stdout)
-			return d, nil
-		}
-
-		return d, fmt.Errorf("unrecognised public key format")
-
+		d.RawText, err = e.publicKeyText(ctx, path)
 	default:
-		return d, fmt.Errorf("cannot show full details for file type: %s", ft)
+		err = fmt.Errorf("cannot show full details for file type: %s", ft)
+	}
+	return d, err
+}
+
+// opensslText runs an openssl command and returns what it printed.
+func (e *Engine) opensslText(ctx context.Context, args ...string) (string, error) {
+	stdout, stderr, err := e.exec.Run(ctx, args...)
+	if err != nil {
+		return "", preferStderr(err, stderr)
+	}
+	return string(stdout), nil
+}
+
+// pfxText returns the certificates in a PFX, and the first of them as text. The
+// certificates are returned even when they cannot be shown as text.
+func (e *Engine) pfxText(ctx context.Context, path, password string) (certs []byte, text string, err error) {
+	certs, err = e.PFXCertsPEM(ctx, path, password)
+	if err != nil {
+		return nil, "", err
+	}
+	stdout, err := e.x509OnPEM(ctx, certs, "-text", "-noout")
+	if err != nil {
+		return certs, "", err
+	}
+	return certs, string(stdout), nil
+}
+
+// publicKeyText describes an OpenSSH or PEM public key file.
+func (e *Engine) publicKeyText(ctx context.Context, path string) (string, error) {
+	// Prefer OpenSSH formatting (common: ssh-ed25519 ...).
+	if line, err := ReadFirstNonEmptyLine(path); err == nil {
+		if pk, err := ParseOpenSSHPublicKeyLine(line); err == nil {
+			return openSSHKeyText(pk), nil
+		}
 	}
 
-	d.RawText = string(stdout)
-	return d, nil
+	// PEM public key: try to render using openssl.
+	if hasPublicKeyMarker(path) {
+		return e.opensslText(ctx, "pkey", "-pubin", "-in", path, "-text", "-noout")
+	}
+	return "", fmt.Errorf("unrecognised public key format")
+}
+
+func openSSHKeyText(pk *OpenSSHPublicKey) string {
+	fp, size, err := openSSHSHA256FingerprintFromBase64(pk.Base64)
+	if err != nil {
+		fp = "SHA256:<unavailable>"
+	}
+
+	var b strings.Builder
+	b.WriteString("Public key (OpenSSH)\n\n")
+	b.WriteString("Algorithm: " + pk.Algorithm + "\n")
+	if strings.TrimSpace(pk.Comment) != "" {
+		b.WriteString("Comment: " + pk.Comment + "\n")
+	}
+	if err == nil {
+		b.WriteString("Size: " + strconv.Itoa(size) + " bytes\n")
+	}
+	b.WriteString("Fingerprint: " + fp + "\n\n")
+	b.WriteString("Line:\n" + pk.RawLine + "\n")
+	return b.String()
 }
 
 // notAfterLine finds openssl's "notAfter=Mon DD HH:MM:SS YYYY GMT" line.
@@ -288,10 +139,10 @@ func (e *Engine) Expiry(ctx context.Context, path string, days int) (*ExpiryResu
 	}
 	args = append(args, "-noout", "-enddate", "-checkend", strconv.Itoa(days*86400))
 
-	stdout, _, err := e.exec.Run(ctx, args...)
+	stdout, stderr, err := e.exec.Run(ctx, args...)
 	date, printed := notAfterLine(stdout)
 	if err != nil && !printed {
-		return nil, fmt.Errorf("read certificate expiry: %w", err)
+		return nil, fmt.Errorf("read certificate expiry: %w", preferStderr(err, stderr))
 	}
 	result.ExpiryDate = date
 	result.Valid = err == nil

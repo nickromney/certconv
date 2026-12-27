@@ -2,10 +2,14 @@ package tui
 
 import (
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/nickromney/certconv/internal/cert"
+	"github.com/nickromney/certconv/internal/config"
+	"github.com/nickromney/certconv/test/testutil"
 )
 
 func TestInputState_BeginResetActive(t *testing.T) {
@@ -136,5 +140,45 @@ func TestHandleInputKey_TypingAndEscAndCtrlU(t *testing.T) {
 	m5 := next.(Model)
 	if m5.input.active() {
 		t.Fatalf("expected input inactive after esc")
+	}
+}
+
+func TestProcessInputResult_ReportsEachCheck(t *testing.T) {
+	pair, other := testutil.MakeCertPair(t), testutil.MakeCertPair(t)
+
+	for _, tc := range []struct {
+		name, action, value string
+		context             map[string]string
+		wantMessage         string // a regular expression
+		wantErr             bool
+	}{
+		{"expiry valid", "expiry-days", " 0 ", nil, `^Valid for \d+ more days \(expires .+\)$`, false},
+		{"expiry too soon", "expiry-days", "99999", nil, `^Expires within 99999 days! \(.+\)$`, true},
+		{"chain verified", "verify", filepath.Base(pair.CertPath), nil, `^Certificate chain verified$`, false},
+		{"chain refused", "verify", other.CertPath, nil, `^Chain verification failed`, true},
+		{"key matches", "match-exec", "", map[string]string{"key": pair.KeyPath}, `^Private key matches certificate$`, false},
+		{"key of another certificate", "match-exec", "", map[string]string{"key": other.KeyPath}, `^Private key does NOT match certificate$`, true},
+		{"key missing", "match-exec", "", map[string]string{"key": pair.KeyPath + ".gone"}, `.`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := New(cert.NewDefaultEngine(), config.Config{}, filepath.Dir(pair.CertPath))
+			m.selectedFile = pair.CertPath
+			m.input.context = tc.context
+
+			_, cmd := m.processInputResult(tc.action, tc.value)
+			if cmd == nil {
+				t.Fatal("expected a command")
+			}
+			got, ok := cmd().(ActionResultMsg)
+			if !ok {
+				t.Fatalf("expected ActionResultMsg, got %T", got)
+			}
+			if !regexp.MustCompile(tc.wantMessage).MatchString(got.Message) || got.IsErr != tc.wantErr {
+				t.Fatalf("got %+v", got)
+			}
+			if strings.TrimSpace(got.Details) == "" {
+				t.Fatal("expected details")
+			}
+		})
 	}
 }

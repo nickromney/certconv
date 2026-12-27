@@ -9,7 +9,8 @@ decisions and patterns that matter if you're reading or modifying the code.
 internal/
 ├── cert/       Engine + all certificate operations (openssl wrapper, detection, conversion)
 ├── cli/        Cobra command tree, output formatting, secret handling
-├── config/     YAML config loading/saving (hand-rolled, no dependency)
+├── config/     YAML config loading (hand-rolled, no dependency)
+├── safetext/   Makes untrusted text safe to print on a terminal
 └── tui/        Bubbletea TUI (file browser, panes, actions, themes)
 ```
 
@@ -48,9 +49,12 @@ in-flight loads when the user scrolls past a file.
 Passwords are never passed via CLI arguments. On Unix, the pattern is:
 
 1. Create an `os.Pipe()` per secret.
-2. Write the password bytes to the write end, then close it.
+2. In a goroutine, write the password bytes to the write end, then close it
+   (a password larger than the pipe buffer blocks until openssl reads it).
 3. Pass the read end as an `ExtraFile` on `exec.Cmd` (mapped to fd 3, 4, ...).
 4. Tell openssl to read from that fd: `-passin fd:3`, `-passout fd:4`.
+5. Before returning, close both ends of every pipe and wait for the writers, so
+   nothing reads the caller's password bytes after the call.
 
 ```go
 func fdArg(extraIndex int) string {
@@ -73,7 +77,8 @@ Verified by: `TestSecretsReachOpenSSLByFileDescriptorNeverArgv` in
 password, against the real `openssl`),
 `TestOSExecutor_HandsSecretsToTheChildOnDescriptorsOnly` in
 `internal/cert/openssl_exec_test.go` (what the child process receives, and
-that nothing is written to the temp directory) and
+that nothing is written to the temp directory),
+`TestOSExecutor_NothingUsesASecretAfterTheCallReturns` in the same file and
 `TestNoPassphraseIsBuiltIntoAnArgument` in `test/arch/invariants_test.go`.
 The Windows fallback is covered by `TestRewriteArgsWithTempSecretFiles`, run
 on every platform; nothing here runs `openssl` on Windows itself.
@@ -165,32 +170,80 @@ that calls openssl checks stderr before falling back to the generic error.
 `detect.go` uses a two-pass strategy:
 
 1. **Extension dispatch** for unambiguous types: `.pfx`/`.p12`, `.pub`,
-   `.der`, `.b64`/`.base64`.
+   `.b64`/`.base64`, `.p7b`/`.p7c`.
 2. **Content scanning** for everything else: scans for PEM markers
    (`BEGIN CERTIFICATE`, `BEGIN ... PRIVATE KEY`). Files with both are
    `FileTypeCombined`. `.key` files get special treatment -- checked for
-   content first, defaulting to `FileTypeKey` on read error.
+   content first, defaulting to `FileTypeKey` on read error. With no marker, a
+   certificate in DER is recognised by parsing it, whatever the file is called.
+
+The same extensions, with those whose content decides (`.pem`, `.crt`, `.cer`,
+`.der`, `.key`), are the ones `IsCertLikeName` accepts. The CLI directory listing, the
+TUI file pane and the picker all ask it which files to show.
+
+There are two detectors, sharing one marker scan. `DetectType` picks the
+command to run on a path and trusts two names: a `.key` file is a key, and a
+`.der`, `.cer` or `.crt` file holding DER that Go cannot parse is still sent to
+openssl as a certificate. `DetectTypeFromNameAndBytes` describes a file, so it
+goes by the content first and also recognises Base64. Verified by:
+`TestDetection_ByContent` in `internal/cert/detect_content_test.go`, which
+lists every case where the two differ, and
+`TestCommandsReadACertificateInEitherEncodingUnderAnyName` in
+`internal/cli/der_test.go`.
 
 DER detection (`IsDEREncoded`) checks the first byte for the ASN.1 SEQUENCE
 tag (`0x30`). This is a heuristic, not a full parse, but it's sufficient for
 the guard in `FromDER` and cheap enough to run on every candidate.
 
-## Dual parsing: openssl + crypto/x509
+## One summary, two readers
 
-Certificate summary data is extracted two ways:
+`Engine.Summary` (`summary.go`) describes a file for `certconv show`, for
+`certconv FILE` and for the TUI info pane:
 
-1. **openssl x509** (`info.go: Summary`) parses subject, issuer, dates,
-   serial via `-noout -subject -issuer -dates -serial`. This works for all
-   openssl-supported formats and is the primary path.
-2. **Go crypto/x509** (`parsex509.go: ParseCertFile`, `EnrichSummary`) adds
-   SANs, signature algorithm, public key info, key usage, ext key usage, CA
-   flag, self-signed detection, and SHA-256 fingerprint. This runs after
-   openssl succeeds and enriches the summary with fields that would require
-   multiple openssl invocations to extract.
+1. **Go crypto/x509** (`summaryInProcess`) answers when it can, without
+   starting a process. It supplies every field.
+2. **openssl** (`summaryFromOpenSSL`) reads the rest: P7B files, and any
+   certificate or PFX that Go cannot, such as one on the secp256k1 curve. It
+   supplies subject, issuer, dates and serial. SANs, key usage, the fingerprint
+   and the other `EnrichSummary` fields are added if Go can parse the
+   certificate openssl extracted.
+
+Dates have one format, the one openssl prints, because scripts read them from
+`show --json`. The two readers word some fields differently: Go writes
+`CN=leaf,O=Acme` where openssl writes `O=Acme, CN=leaf`, and openssl pads serial
+numbers to whole bytes. `TestSummary_InProcessAgreesWithOpenSSL` in
+`internal/cert/summary_agreement_test.go` runs both over the same files and
+fails on any difference it does not list.
+
+A `.der`, `.cer` or `.crt` file in which Go finds no certificate is also put to
+openssl. If openssl finds none either, as in a private key in DER, the file is
+unknown, which is not an error. The CLI and the TUI give the same answer.
 
 The TUI's "Parsed" view (`parsedview.go`) renders the `crypto/x509` data
 directly, providing a fully Go-native view that doesn't depend on openssl at
 all.
+
+## Untrusted text
+
+A file's contents, its name, the fields of its certificate and what openssl
+says about them are chosen by whoever made it. A terminal acts on the control
+characters in such text, so none is printed as it is. `safetext` replaces
+control characters, invalid UTF-8 and the characters that reorder text with
+U+FFFD (`?` in ASCII output): `Line` also replaces newlines, for text that is
+part of one line, and `Block` keeps them.
+
+- **CLI:** the helpers in `output.go` do it, and nothing else in `cli` prints
+  text. `--json` escapes the same characters and loses nothing. `--der` writes
+  raw bytes, so it refuses to write to a terminal.
+- **TUI:** each pane does it as it renders, before styling. Copying gives the
+  original text.
+
+Verified by: `FuzzOutputIsSafe` in `internal/safetext`,
+`TestCommandsCannotSendControlSequencesToTheTerminal` in
+`internal/cli/terminal_safety_test.go`,
+`TestTheCLIPrintsOnlyThroughItsSafeHelpers` in `test/arch/invariants_test.go`,
+and in `internal/tui`, `terminal_escape_test.go` (contents) and
+`terminal_names_test.go` (names, on every screen that shows one).
 
 ## cli: secret input hierarchy
 
@@ -243,10 +296,16 @@ messages.
 
 ### Message types
 
-Every async operation has a dedicated message type (`messages.go`):
-`FileContentMsg`, `CertSummaryMsg`, `ContentDetailsMsg`, etc. Each carries a
-`Path` field so stale results (from a file the user has already scrolled past)
-can be discarded with a simple path comparison at the top of every handler.
+The content pane's nine views share one message type, `viewLoadedMsg`. Each
+view is one row of `contentViews` (`contentviews.go`): which files offer it,
+what it is made from, how it loads. The pane numbers every load, so a result
+that arrives after its view was invalidated (another file, a password entered,
+a key matched) is dropped. `Model` calls `selectFile`, `cycle`, `invalidate`
+and `finish` and holds no per-view state.
+
+`CertSummaryMsg` and `AutoKeyMatchMsg` (`messages.go`) say which selection of
+the file they were loaded for; a summary also says which PFX password. A
+handler drops a result that is not for the current selection.
 
 ### Cancellation and debouncing
 

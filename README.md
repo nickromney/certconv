@@ -31,7 +31,7 @@ $ certconv to-der cert.pem out.der
 What it does:
 
 - Inspect certificate/key files (subject, issuer, dates, SANs, public key info, modulus digests)
-- Convert between PEM, DER, PFX/P12, PKCS#7, and raw Base64
+- Convert between PEM, DER, PFX/P12 and raw Base64, and extract certificates from PKCS#7 (P7B)
 - Lint certificates for common issues (weak keys, expired, missing SANs)
 - Order PEM bundles into proper chain order (leaf to root)
 - Discover locally trusted CA certificates (mkcert, custom directories)
@@ -44,12 +44,6 @@ What it does not do:
 - Overwrite existing files (outputs are created exclusively; you must pick a different name)
 
 ## Install
-
-### Homebrew
-
-```bash
-brew install nickromney/tap/certconv
-```
 
 ### Binary download
 
@@ -98,6 +92,11 @@ make docker
 docker run --rm -v "$PWD:/certs" certconv:dev show /certs/example.pem
 ```
 
+The image uses Alpine's openssl. `make docker-smoke` builds the image and then
+inspects and converts PEM, DER, modern PFX and legacy PFX files inside it. It
+needs a running Docker, so it is not part of the pre-push gate: run it after
+changing the `Dockerfile`. No release publishes an image.
+
 ### Alfred workflow (macOS)
 
 Package an installable workflow:
@@ -126,6 +125,11 @@ certconv show cert.pem              # Summary view
 certconv show-full cert.pem         # Full openssl x509 -text output
 certconv show cert.pfx -p secret    # PFX with password
 ```
+
+`show`, `show-full`, `lint`, `expiry`, `match`, `verify` and `-d` read a
+certificate in PEM or DER. What is in the file decides, not its extension: a DER
+certificate named `.crt` or `.cer` works, and so does a PEM one named `.der`.
+The conversions and `chain` take only the formats shown for them below.
 
 ### Convert
 
@@ -193,6 +197,8 @@ Reports status of: openssl, fzf.
 certconv myfile.pfx -d > myfile.der
 printf '%s' "$PFX_PASSWORD" | certconv myfile.pfx -d --password-stdin > myfile.der
 ```
+
+The output is binary, so `-d` refuses to write to a terminal. Redirect or pipe it.
 
 ## TUI
 
@@ -333,6 +339,9 @@ certconv show app.pfx -p mysecret
 
 Passwords are passed to external tools via file descriptors (Unix) or temp files (Windows), never via command-line arguments visible in `ps` output.
 
+The Windows build is cross-compiled and has never been run by the tests, which
+includes the temp-file route for passwords.
+
 ## CLI path input workflows
 
 For non-interactive pipelines:
@@ -369,15 +378,22 @@ make check          # Run all quality checks (fmt, vet, lint, deadcode, test, vu
 make install        # Install to GOPATH/bin
 make man            # Generate man pages
 make docker         # Build Docker image
+make docker-smoke   # Build it, then test certconv against the image's openssl
 make help           # Show all targets
 ```
 
 Install [mise](https://mise.jdx.dev/getting-started.html), trust this checkout
-(`mise trust`), and run `make prereqs`. `mise.toml` pins Go 1.26.10,
-golangci-lint 2.14.0, govulncheck 1.8.0 and yamllint 1.37.1. Make targets,
-the aggregate pre-push gate and CI use that project environment, even when the
-interactive shell has a different Go selected. Release builds and Docker use
-the same Go patch. Tool installation does not change global mise selections.
+(`mise trust`), and run `make prereqs`. `mise.toml` pins Go 1.27.5,
+golangci-lint 2.16.0, govulncheck 1.11.0 and yamllint 1.38.0. Make targets and
+the pre-push gate use that project environment, even when the interactive shell
+has a different Go selected. Release builds (`.github/workflows/release.yml`)
+and Docker do not use mise; they pin the same Go patch themselves, and a test
+fails if any of the pins differ. Tool installation does not change global mise
+selections.
+
+Releases are built by that workflow and not by GoReleaser. `.goreleaser.yaml` is
+kept for a possible Homebrew tap, and nothing runs it, so there is no Homebrew
+formula yet.
 
 Local validation is managed by lefthook. Install it with `make hooks` or
 `lefthook install`; skip a hook run with `LEFTHOOK=0 git ...` or

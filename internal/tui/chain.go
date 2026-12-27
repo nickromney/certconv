@@ -2,7 +2,6 @@ package tui
 
 import (
 	"crypto/x509"
-	"encoding/pem"
 	"fmt"
 	"os"
 	"strings"
@@ -21,7 +20,13 @@ func chainSummaryForFile(path string) (string, bool) {
 }
 
 func chainSummaryFromBytes(data []byte) (string, bool) {
-	certs := parseCertificates(data)
+	// Lenient: show what can be read and skip what cannot.
+	var certs []*x509.Certificate
+	for _, l := range cert.CertsIn(data) {
+		if l.Err == nil {
+			certs = append(certs, l.Cert)
+		}
+	}
 	if len(certs) == 0 {
 		return "", false
 	}
@@ -42,37 +47,4 @@ func chainSummaryFromBytes(data []byte) (string, bool) {
 	}
 
 	return strings.TrimRight(b.String(), "\n"), true
-}
-
-func parseCertificates(data []byte) []*x509.Certificate {
-	var certs []*x509.Certificate
-
-	rest := data
-	for {
-		block, r := pem.Decode(rest)
-		if block == nil {
-			break
-		}
-		rest = r
-
-		der, ok := cert.CertBlockDER(block)
-		if !ok {
-			continue
-		}
-
-		c, err := x509.ParseCertificate(der)
-		if err != nil {
-			continue
-		}
-		certs = append(certs, c)
-	}
-
-	// DER fallback (single cert)
-	if len(certs) == 0 {
-		if c, err := x509.ParseCertificate(data); err == nil {
-			certs = append(certs, c)
-		}
-	}
-
-	return certs
 }

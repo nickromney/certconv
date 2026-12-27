@@ -3,6 +3,7 @@ package cert
 import (
 	"bufio"
 	"encoding/base64"
+	"encoding/pem"
 	"errors"
 	"os"
 	"strings"
@@ -22,6 +23,7 @@ func TestDetection_ByContent(t *testing.T) {
 	keyPEM := string(root.keyPEM(t))
 	pkcs8 := "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n"
 	publicPEM := "-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PUBLIC KEY-----\n"
+	k1, _ := pem.Decode([]byte(secp256k1Cert))
 	longLine := strings.Repeat("x", bufio.MaxScanTokenSize+10) + "\n"
 
 	cases := []struct {
@@ -54,10 +56,36 @@ func TestDetection_ByContent(t *testing.T) {
 		{".key holding a public key", "pub.key", publicPEM, FileTypePublicKey, FileTypePublicKey},
 		{".key that cannot be scanned", "odd.key", longLine, FileTypeKey, FileTypeKey},
 
-		// Only the bytes detector looks inside for DER and base64.
-		{"DER without an extension", "cert.bin", string(root.cert.Raw), FileTypeUnknown, FileTypeDER},
+		{".key holding only a certificate", "cert.key", certPEM, FileTypeKey, FileTypeCert},
+		{".key holding a certificate and a public key", "cert.key", certPEM + publicPEM, FileTypePublicKey, FileTypeCert},
+		{".key holding an OpenSSH public key", "id.key", "ssh-ed25519 " + sshPayloadPadded + "\n", FileTypeKey, FileTypePublicKey},
+		{".key holding a public key, then an unscannable line", "odd.key", publicPEM + longLine, FileTypeKey, FileTypePublicKey},
+
+		// openssl does not accept an indented header; the bytes detector does.
+		{"indented key header", "server.pem", "  -----BEGIN PRIVATE KEY-----\n", FileTypeUnknown, FileTypeKey},
+		{"certificate, then indented key header", "server.pem", certPEM + "  -----BEGIN PRIVATE KEY-----\n", FileTypeCert, FileTypeCombined},
+		{"indented key header in a .key", "server.key", "  -----BEGIN PRIVATE KEY-----\n" + publicPEM, FileTypePublicKey, FileTypeKey},
+		{"certificate, then an unscannable line", "server.pem", certPEM + longLine, "", FileTypeCert},
+
+		// A certificate in DER is found by its content, whatever its name.
+		{"DER named .bin", "cert.bin", string(root.cert.Raw), FileTypeDER, FileTypeDER},
+		{"DER without an extension", "cert", string(root.cert.Raw), FileTypeDER, FileTypeDER},
+		{"DER named .cer", "cert.cer", string(root.cert.Raw), FileTypeDER, FileTypeDER},
+		{"DER named .crt", "cert.crt", string(root.cert.Raw), FileTypeDER, FileTypeDER},
+		{"DER with a byte after it", "cert.cer", string(root.cert.Raw) + "\n", FileTypeUnknown, FileTypeUnknown},
+		// Only openssl can read this one, and only a certificate's name says
+		// that openssl should be asked.
+		{"DER only openssl reads, .der", "k1.der", string(k1.Bytes), FileTypeDER, FileTypeUnknown},
+		{"DER only openssl reads, .cer", "k1.cer", string(k1.Bytes), FileTypeDER, FileTypeUnknown},
+		{"DER only openssl reads, .crt", "k1.crt", string(k1.Bytes), FileTypeDER, FileTypeUnknown},
+		{"DER only openssl reads, .bin", "k1.bin", string(k1.Bytes), FileTypeUnknown, FileTypeUnknown},
 		{"DER named .der", "cert.der", string(root.cert.Raw), FileTypeDER, FileTypeDER},
 		{"a .der that is not DER", "cert.der", "this is not a certificate!", FileTypeDER, FileTypeUnknown},
+		{"a .der that is PEM", "cert.der", certPEM, FileTypeCert, FileTypeCert},
+		{"a .der that is a PEM key", "key.der", keyPEM, FileTypeKey, FileTypeKey},
+		{"a .der that cannot be scanned", "odd.der", longLine, FileTypeDER, FileTypeBase64},
+
+		// Only the bytes detector looks for base64.
 		{"base64, padded", "blob.txt", "aGVsbG8gd29ybGQ=\n", FileTypeUnknown, FileTypeBase64},
 		{"base64, unpadded", "blob.txt", "aGVsbG8gd29ybGQ", FileTypeUnknown, FileTypeBase64},
 		{"base64, wrapped and indented", "blob.txt", "  aGVsbG8g\r\n\td29ybGQ=\r\n", FileTypeUnknown, FileTypeBase64},
@@ -98,8 +126,23 @@ func TestDetection_ExtensionDecidesWithoutReadingTheFile(t *testing.T) {
 			t.Errorf("%s from path: got %q (%v), want %q", name, got, err, want)
 		}
 	}
-	if _, err := DetectType("/nonexistent/a.pem"); err == nil {
-		t.Error("a missing file with no telling extension must be an error")
+	for _, name := range []string{"a.pem", "a.der", "a.cer", "a"} {
+		if _, err := DetectType("/nonexistent/" + name); err == nil {
+			t.Errorf("%s: a missing file with no telling extension must be an error", name)
+		}
+	}
+}
+
+func TestIsCertLikeName(t *testing.T) {
+	for name, want := range map[string]bool{
+		"a.pem": true, "a.crt": true, "a.cer": true, "a.key": true, "a.der": true,
+		"a.pfx": true, "a.p12": true, "a.pub": true, "a.p7b": true, "a.p7c": true,
+		"a.b64": true, "a.base64": true, "dir/A.PEM": true,
+		"pem": false, "a.pem.bak": false, "a.txt": false, "a.": false, "": false,
+	} {
+		if got := IsCertLikeName(name); got != want {
+			t.Errorf("%q: got %v, want %v", name, got, want)
+		}
 	}
 }
 

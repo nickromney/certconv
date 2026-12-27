@@ -19,19 +19,6 @@ type discoverableEntry struct {
 	ft    cert.FileType
 }
 
-var discoverableExtensions = map[string]bool{
-	".pem": true,
-	".der": true,
-	".pfx": true,
-	".p12": true,
-	".cer": true,
-	".crt": true,
-	".key": true,
-	".pub": true,
-	".p7b": true,
-	".p7c": true,
-}
-
 func runAutoPathAction(cmd *cobra.Command, engine *cert.Engine, path string) error {
 	info, err := os.Stat(path)
 	if err != nil {
@@ -42,12 +29,9 @@ func runAutoPathAction(cmd *cobra.Command, engine *cert.Engine, path string) err
 		return printDirectoryDiscoverability(path)
 	}
 
-	s, err := fastSummary(path, "")
-	if err != nil || s == nil {
-		s, err = engine.Summary(context.Background(), path, "")
-		if err != nil {
-			return err
-		}
+	s, err := engine.Summary(context.Background(), path, "")
+	if err != nil {
+		return err
 	}
 	printSummaryHuman(s)
 	return nil
@@ -120,8 +104,7 @@ func discoverDirectoryEntries(dir string) ([]discoverableEntry, error) {
 			continue
 		}
 
-		ext := strings.ToLower(filepath.Ext(name))
-		if !discoverableExtensions[ext] {
+		if !cert.IsCertLikeName(name) {
 			continue
 		}
 

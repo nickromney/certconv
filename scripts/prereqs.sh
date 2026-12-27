@@ -26,7 +26,7 @@ echo "go tool cover: OK"
 # `go tool covdata` is used by some Go distributions/toolchains for coverage
 # plumbing. If it's missing you may see:
 #   "Warning: go tool covdata not available; running tests without -coverprofile"
-# Fix: install a full official Go toolchain (this repo targets Go 1.25+).
+# Fix: install a full official Go toolchain (go.mod names the minimum version).
 if go tool -n covdata >/dev/null 2>&1; then
   echo "go tool covdata: OK"
 else
@@ -43,7 +43,7 @@ fi
 if command -v govulncheck >/dev/null 2>&1; then
   echo "govulncheck: OK"
 else
-  echo "govulncheck: not found (optional; used in CI and for local vuln scanning)"
+  echo "govulncheck: not found (optional; used by the pre-push gate)"
 fi
 
 echo "OK"

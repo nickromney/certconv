@@ -47,7 +47,7 @@ Pure Go — no external tools required.`,
 				warn(w)
 			}
 
-			fmt.Fprint(outStdout, string(orderedPEM))
+			printBlock(string(orderedPEM))
 			return nil
 		},
 	}

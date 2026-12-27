@@ -7,7 +7,6 @@ import (
 	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/x509"
-	"encoding/pem"
 	"fmt"
 	"os"
 	"strings"
@@ -26,23 +25,8 @@ func ParseCertFile(path string) (*x509.Certificate, error) {
 
 // ParseCertBytes parses the first certificate from PEM or raw DER bytes.
 func ParseCertBytes(data []byte) (*x509.Certificate, error) {
-	// Try PEM first.
-	rest := data
-	for {
-		block, r := pem.Decode(rest)
-		if block == nil {
-			break
-		}
-		rest = r
-		der, ok := CertBlockDER(block)
-		if !ok {
-			continue
-		}
-		return x509.ParseCertificate(der)
-	}
-
-	// DER fallback.
-	return x509.ParseCertificate(data)
+	first := CertsIn(data)[0]
+	return first.Cert, first.Err
 }
 
 // EnrichSummary populates the crypto/x509 parsed fields on a CertSummary.

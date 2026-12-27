@@ -197,26 +197,17 @@ func TestUpdate_FileFocusDebounce_SelectsAndLoads(t *testing.T) {
 		t.Fatalf("expected content mode reset, got %v", m.contentPane.Mode())
 	}
 
-	// Drive a few of the generated load cmds to cover message handlers.
-	fc := m.loadFileContent(p)().(FileContentMsg)
-	next, _ = m.Update(fc)
-	m = next.(Model)
+	// Load a few views to cover the message handler.
+	in := m.viewInputs(p, m.selectedType)
+	for _, mode := range []contentPaneMode{contentPaneModeContent, contentPaneModeOneLine, contentPaneModeBase64} {
+		next, _ = m.Update(m.contentPane.start(mode, in)())
+		m = next.(Model)
+		if strings.TrimSpace(m.contentPane.views[mode].body.text) == "" {
+			t.Fatalf("expected %s populated", mode.Title())
+		}
+	}
 	if !strings.Contains(m.contentPane.CopyText(), "hello") {
 		t.Fatalf("expected content loaded")
-	}
-
-	ol := m.loadContentOneLine(p)().(ContentOneLineMsg)
-	next, _ = m.Update(ol)
-	m = next.(Model)
-	if strings.TrimSpace(m.contentPane.oneLineText) == "" {
-		t.Fatalf("expected one-line populated")
-	}
-
-	b64 := m.loadContentBase64(p)().(ContentBase64Msg)
-	next, _ = m.Update(b64)
-	m = next.(Model)
-	if strings.TrimSpace(m.contentPane.base64Text) == "" {
-		t.Fatalf("expected base64 populated")
 	}
 }
 
@@ -315,7 +306,8 @@ func TestUpdate_ContentDetails_PFXIncorrectPassword_PromptsWhenViewingDetails(t 
 	}
 	m.contentPane.SetMode(contentPaneModeDetails)
 
-	next, _ := m.Update(ContentDetailsMsg{Path: p, Err: fmt.Errorf("read pfx: %w", cert.ErrPFXIncorrectPassword)})
+	_ = m.contentPane.start(contentPaneModeDetails, m.viewInputs(p, m.selectedType))
+	next, _ := m.Update(viewLoadedMsg{view: contentPaneModeDetails, load: 1, err: fmt.Errorf("read pfx: %w", cert.ErrPFXIncorrectPassword)})
 	m = next.(Model)
 	if !m.input.active() || m.input.action != "pfx-view-password" {
 		t.Fatalf("expected password prompt active, got %+v", m.input)

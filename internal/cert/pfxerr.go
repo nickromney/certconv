@@ -33,32 +33,34 @@ func pfxReadError(err error, stderr []byte) error {
 	lower := strings.ToLower(msg)
 
 	// Each of these matched text in stderr, so msg is never empty there.
-	if isPKCS12LegacyProviderError(stderr) {
+	switch {
+	case isPKCS12LegacyProviderError(stderr):
 		return fmt.Errorf("%w: %s", ErrPFXLegacyUnsupported, msg)
-	}
-	if strings.Contains(lower, "mac verify failure") ||
-		strings.Contains(lower, "mac verify error") ||
-		strings.Contains(lower, "invalid password") ||
-		strings.Contains(lower, "bad decrypt") ||
-		strings.Contains(lower, "password") && strings.Contains(lower, "incorrect") {
+	case saysIncorrectPassword(lower):
 		return fmt.Errorf("%w: %s", ErrPFXIncorrectPassword, msg)
-	}
-	if strings.Contains(lower, "expecting an asn1 sequence") ||
-		strings.Contains(lower, "not a pkcs12") ||
-		strings.Contains(lower, "not a pkcs#12") ||
-		// LibreSSL/OpenSSL can emit generic ASN.1 decode errors for non-PKCS12 inputs.
-		(strings.Contains(lower, "asn1") && (strings.Contains(lower, "wrong tag") ||
-			strings.Contains(lower, "nested asn1 error") ||
-			strings.Contains(lower, "not enough data") ||
-			strings.Contains(lower, "type=pkcs12"))) {
+	case saysNotPKCS12(lower):
 		return fmt.Errorf("%w: %s", ErrPFXNotPKCS12, msg)
+	default:
+		return preferStderr(err, stderr)
 	}
+}
 
-	if msg != "" {
-		// Prefer stderr over a generic exit status.
-		return errors.New(msg)
+// saysIncorrectPassword reports whether openssl's message, in lower case, means
+// that the password was refused.
+func saysIncorrectPassword(lower string) bool {
+	return containsAny(lower, "mac verify failure", "mac verify error", "invalid password", "bad decrypt") ||
+		strings.Contains(lower, "password") && strings.Contains(lower, "incorrect")
+}
+
+// saysNotPKCS12 reports whether openssl's message, in lower case, means that the
+// input is not a PKCS#12 container.
+func saysNotPKCS12(lower string) bool {
+	if containsAny(lower, "expecting an asn1 sequence", "not a pkcs12", "not a pkcs#12") {
+		return true
 	}
-	return err
+	// LibreSSL/OpenSSL can emit generic ASN.1 decode errors for non-PKCS12 inputs.
+	return strings.Contains(lower, "asn1") &&
+		containsAny(lower, "wrong tag", "nested asn1 error", "not enough data", "type=pkcs12")
 }
 
 // classifyPFXBytesError maps a go-pkcs12 decode failure onto the PFX errors

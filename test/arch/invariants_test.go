@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -228,7 +229,7 @@ func TestNoWriteCanReplaceAnExistingFile(t *testing.T) {
 	// to a path they have just created themselves.
 	writeFileAllowed := map[string]string{
 		"internal/cert/convert.go:fillTempFile": "writes the temp file its caller made with newTempPath",
-		"internal/cert/derbytes.go:DERBytes":    "writes inside a directory viaTempDir made with os.MkdirTemp",
+		"internal/cert/certs.go:viaPEMFile":     "writes inside a directory viaTempDir made with os.MkdirTemp",
 	}
 	used := map[string]bool{}
 
@@ -339,6 +340,35 @@ func TestLayeringHoldsThroughIndirectImports(t *testing.T) {
 	}
 }
 
+// docs/INTERNALS.md, "Untrusted text": the CLI prints for people only through the
+// helpers in output.go, which make text safe for a terminal. A command that
+// printed a name directly would go around them.
+func TestTheCLIPrintsOnlyThroughItsSafeHelpers(t *testing.T) {
+	seen := 0
+	for _, file := range productionFiles(t) {
+		if !strings.HasPrefix(file.rel, "internal/cli/") || file.rel == "internal/cli/output.go" {
+			continue
+		}
+		file.eachCall(func(enclosing, pkg, name string, call *ast.CallExpr) {
+			// Also cobra's cmd.Println and a writer's own Write.
+			if !strings.HasPrefix(name, "Fprint") && !strings.HasPrefix(name, "Print") && !strings.HasPrefix(name, "Write") {
+				return
+			}
+			seen++
+			switch {
+			case pkg == "fmt" && name == "Fprintln" && len(call.Args) == 1: // a blank line
+			case enclosing == "warnInlineSecretFlag": // prints a flag's name
+			case enclosing == "runQuickDER": // raw DER, never to a terminal
+			default:
+				t.Errorf("%s: %s prints with %s.%s; use kv, printBlock or another helper in output.go", file.pos(call), enclosing, pkg, name)
+			}
+		})
+	}
+	if seen == 0 {
+		t.Fatal("found no printing in internal/cli; the scan is not looking at the code")
+	}
+}
+
 // docs/INTERNALS.md: "Passwords are never passed via CLI arguments."
 //
 // internal/cert proves this per operation with a recording executor; this
@@ -353,6 +383,47 @@ func TestNoPassphraseIsBuiltIntoAnArgument(t *testing.T) {
 			if strings.HasPrefix(trimmed, "pass:") || strings.HasPrefix(trimmed, "env:") {
 				t.Errorf("%s: %q puts a passphrase in argv or the environment; pass it with fdArg", pos, literal)
 			}
+		}
+	}
+}
+
+// The linker ignores -X for a variable that does not exist, so a wrong name
+// in the release config would ship binaries that report version "dev".
+func TestGoReleaserSetsVariablesThatExist(t *testing.T) {
+	root := testutil.RepoRoot(t)
+	main, err := parser.ParseFile(token.NewFileSet(), filepath.Join(root, "cmd", "certconv", "main.go"), nil, parser.SkipObjectResolution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var declared []string
+	for _, decl := range main.Decls {
+		gen, ok := decl.(*ast.GenDecl)
+		if !ok || gen.Tok != token.VAR {
+			continue
+		}
+		for _, spec := range gen.Specs {
+			for _, name := range spec.(*ast.ValueSpec).Names {
+				declared = append(declared, name.Name)
+			}
+		}
+	}
+
+	config, err := os.ReadFile(filepath.Join(root, ".goreleaser.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var set []string
+	for _, match := range regexp.MustCompile(`-X main\.(\w+)=`).FindAllStringSubmatch(string(config), -1) {
+		set = append(set, match[1])
+	}
+	for _, name := range set {
+		if !slices.Contains(declared, name) {
+			t.Errorf(".goreleaser.yaml sets main.%s, which cmd/certconv/main.go does not declare (it has %v)", name, declared)
+		}
+	}
+	for _, name := range []string{"Version", "BuildTime", "GitCommit"} {
+		if !slices.Contains(set, name) {
+			t.Errorf(".goreleaser.yaml does not set main.%s", name)
 		}
 	}
 }

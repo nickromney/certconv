@@ -1,0 +1,7 @@
+# Not needed to build, and certs/ can hold private keys that would otherwise
+# stay in the builder's layers.
+.git
+.venv
+bin
+certs
+dist

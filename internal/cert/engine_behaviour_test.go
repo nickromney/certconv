@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -168,15 +169,15 @@ func TestSummary_DescribesTheCertificateInEveryContainer(t *testing.T) {
 		}
 	})
 
-	t.Run("from bytes, as certconv show reads it", func(t *testing.T) {
+	t.Run("in process, in the words certconv show prints", func(t *testing.T) {
 		for name, data := range map[string][]byte{"leaf.pem": p.leaf.certPEM(), "leaf.der": p.leaf.cert.Raw} {
-			s, err := SummaryFromBytesWithPassword(name, data, "")
+			s, err := summaryInProcess(name, data, "")
 			if err != nil {
 				t.Fatal(err)
 			}
 			if s.Fingerprint != fingerprintOf(p.leaf.cert) || s.Subject != "CN=leaf.example" || s.Issuer != "CN=root" ||
-				s.NotAfter != p.leaf.cert.NotAfter.UTC().Format(time.RFC3339) ||
-				s.NotBefore != p.leaf.cert.NotBefore.UTC().Format(time.RFC3339) ||
+				s.NotAfter != p.leaf.cert.NotAfter.UTC().Format("Jan _2 15:04:05 2006 GMT") ||
+				s.NotBefore != p.leaf.cert.NotBefore.UTC().Format("Jan _2 15:04:05 2006 GMT") ||
 				s.Serial != strings.ToUpper(p.leaf.cert.SerialNumber.Text(16)) || s.File != name {
 				t.Errorf("%s: got %+v", name, *s)
 			}
@@ -208,7 +209,7 @@ func TestSummary_KeysAndPublicKeys(t *testing.T) {
 		{"ec.pem", "-----BEGIN EC PRIVATE KEY-----\nAAAA\n-----END EC PRIVATE KEY-----\n", CertSummary{FileType: FileTypeKey, KeyType: KeyTypeEC}},
 		{"p8.pem", "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n", CertSummary{FileType: FileTypeKey, KeyType: KeyTypePKCS8}},
 		{"id.pub", "ssh-ed25519 " + sshPayloadPadded + " me@host\n", CertSummary{FileType: FileTypePublicKey, PublicKeyAlgorithm: "ssh-ed25519", PublicKeyComment: "me@host"}},
-		{"pub.pem", "-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PUBLIC KEY-----\n", CertSummary{FileType: FileTypePublicKey, PublicKeyAlgorithm: "PEM"}},
+		{"pub.pem", "-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PUBLIC KEY-----\n", CertSummary{FileType: FileTypePublicKey}},
 		{"odd.pub", "neither kind of public key\n", CertSummary{FileType: FileTypePublicKey}},
 		{"empty.pub", "", CertSummary{FileType: FileTypePublicKey}},
 		{"notes.txt", "hello\n", CertSummary{FileType: FileTypeUnknown}},
@@ -552,6 +553,33 @@ func TestP7B(t *testing.T) {
 			t.Errorf("file %d is not exactly certificate %q", i, wantCert.Subject.CommonName)
 		}
 	}
+
+	t.Run("DER holds the same certificates as PEM", func(t *testing.T) {
+		der := filepath.Join(t.TempDir(), "bundle.p7b")
+		if out, err := exec.Command("openssl", "pkcs7", "-in", p7b, "-outform", "DER", "-out", der).CombinedOutput(); err != nil {
+			t.Fatalf("openssl pkcs7: %v\n%s", err, out)
+		}
+		fromDER, err := eng.FromP7B(ctx, der, filepath.Join(t.TempDir(), "out"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(fromDER.CertFiles) != len(res.CertFiles) {
+			t.Fatalf("got %v", fromDER.CertFiles)
+		}
+		for i := range res.CertFiles {
+			got, _ := os.ReadFile(fromDER.CertFiles[i])
+			want, _ := os.ReadFile(res.CertFiles[i])
+			if string(got) != string(want) {
+				t.Errorf("certificate %d differs from the PEM bundle's", i)
+			}
+		}
+		if s, err := eng.Summary(ctx, der, ""); err != nil || !strings.Contains(s.Subject, "leaf.example") {
+			t.Errorf("summary: got %+v, %v", s, err)
+		}
+		if d, err := eng.Details(ctx, der, ""); err != nil || !strings.Contains(d.RawText, "leaf.example") {
+			t.Errorf("details: %v", err)
+		}
+	})
 
 	t.Run("failures say what openssl said", func(t *testing.T) {
 		notP7B := write(t, t.TempDir(), "x.p7b", []byte("not a p7b"))
@@ -1085,7 +1113,7 @@ func TestParsePFXCertificates_TrustStore(t *testing.T) {
 	if !first.Equal(root.cert) || len(all) != 2 || !all[0].Equal(root.cert) || !all[1].Equal(other.cert) {
 		t.Errorf("got first %v and %d certificates", first.Subject, len(all))
 	}
-	s, err := SummaryFromBytesWithPassword("trust.p12", store, "pw")
+	s, err := summaryInProcess("trust.p12", store, "pw")
 	if err != nil || s.Subject != "CN=root" || s.FileType != FileTypePFX {
 		t.Errorf("summary: got %+v, %v", s, err)
 	}
@@ -1273,10 +1301,16 @@ func TestFromPFX_FilesAreWhatOpenSSLWrites(t *testing.T) {
 	if err := NewDefaultEngine().ToPFX(ctx, p.leafPath, p.keyPath, modern, "pw", p.rootPath, ""); err != nil {
 		t.Fatal(err)
 	}
+	// RC2 is only in OpenSSL 3's legacy provider, so this one needs -legacy.
+	legacyData, err := pkcs12.LegacyRC2.Encode(p.leaf.key, p.leaf.cert, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyPFX := write(t, p.dir, "legacy.pfx", legacyData)
 
 	for _, tc := range []struct{ label, pfx, password string }{
 		{"with a CA certificate", modern, "pw"},
-		{"legacy ciphers, no CA", filepath.Join("..", "..", "certs", "example.pfx"), ""},
+		{"legacy ciphers, no CA", legacyPFX, ""},
 	} {
 		t.Run(tc.label, func(t *testing.T) {
 			secret := []ExtraFile{{Data: []byte(tc.password)}}

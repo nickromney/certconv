@@ -76,19 +76,13 @@ func TestEveryReaderAcceptsTheLabelsOpenSSLAccepts(t *testing.T) {
 				t.Fatalf("ParseCertBytes returned the second certificate")
 			}
 
-			certs, blocks, err := parsePEMCerts(data)
-			if err != nil {
-				t.Fatalf("parsePEMCerts: %v", err)
-			}
-			if len(certs) != 2 || !bytes.Equal(certs[0].Raw, first.Raw) {
-				t.Fatalf("parsePEMCerts found %d certificates", len(certs))
-			}
-			// What is written back out is a plain certificate, so every
-			// reader of the ordered chain can parse it.
-			if blocks[0].Type != "CERTIFICATE" || !bytes.Equal(blocks[0].Bytes, first.Raw) {
-				t.Fatalf("chain block is %q with %d bytes, want CERTIFICATE with %d", blocks[0].Type, len(blocks[0].Bytes), len(first.Raw))
+			certs := PEMCerts(data)
+			if len(certs) != 2 || !bytes.Equal(certs[0].DER, first.Raw) || certs[0].Err != nil {
+				t.Fatalf("PEMCerts found %d certificates", len(certs))
 			}
 
+			// What is written back out is a plain certificate, so every
+			// reader of the ordered chain can parse it.
 			_, ordered, err := OrderChainFromPEM(data)
 			if err != nil {
 				t.Fatalf("OrderChainFromPEM: %v", err)
@@ -179,6 +173,51 @@ func TestOpenSSLDERFallbackDropsTrustSettings(t *testing.T) {
 		}
 		if !bytes.Equal(got, c.Raw) {
 			t.Errorf("%s: openssl wrote %d bytes, want the %d-byte certificate alone", name, len(got), len(c.Raw))
+		}
+	}
+}
+
+func TestABadCertificateIsReportedInPlace(t *testing.T) {
+	good := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: makeCert(t, nil).Raw})
+	bad := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: []byte("not a certificate")})
+	key := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: []byte("ignored")})
+	data := append(append(append([]byte{}, good...), key...), bad...)
+
+	certs := PEMCerts(data)
+	if len(certs) != 2 {
+		t.Fatalf("PEMCerts found %d certificates, want 2 (the key is not one)", len(certs))
+	}
+	if certs[0].Err != nil || certs[0].Cert == nil {
+		t.Fatalf("the good certificate: %+v", certs[0])
+	}
+	if certs[1].Err == nil || certs[1].Cert != nil || string(certs[1].DER) != "not a certificate" {
+		t.Fatalf("the bad certificate should keep its bytes and its error: %+v", certs[1])
+	}
+
+	// Each reader's own rule.
+	if _, _, err := OrderChainFromPEM(data); err == nil {
+		t.Fatal("the chain orderer should refuse a chain with an unreadable certificate")
+	}
+	if c, err := ParseCertBytes(data); err != nil || !bytes.Equal(c.Raw, certs[0].DER) {
+		t.Fatalf("ParseCertBytes should return the first certificate: %v", err)
+	}
+}
+
+func TestCertsInReadsDERAndNeverReturnsNothing(t *testing.T) {
+	der := makeCert(t, nil).Raw
+	if certs := CertsIn(der); len(certs) != 1 || certs[0].Err != nil {
+		t.Fatalf("one DER certificate: %+v", certs)
+	}
+	if len(PEMCerts(der)) != 0 {
+		t.Fatal("PEMCerts should not read DER")
+	}
+	if _, _, err := OrderChainFromPEM(der); err == nil {
+		t.Fatal("the chain orderer reads PEM only")
+	}
+	for _, data := range [][]byte{nil, []byte("hello")} {
+		certs := CertsIn(data)
+		if len(certs) != 1 || certs[0].Err == nil {
+			t.Fatalf("CertsIn(%q) = %+v, want one entry with an error", data, certs)
 		}
 	}
 }

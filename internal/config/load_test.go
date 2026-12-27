@@ -137,6 +137,10 @@ func TestLoad_EachSettingIsIndependent(t *testing.T) {
 		// A zero or empty value means "not set".
 		"one_line_wrap_width: 0": func(*config.Config) {},
 		`theme: ""`:              func(*config.Config) {},
+		// The last value counts, also when it is empty or zero.
+		"theme: a\ntheme: b": func(c *config.Config) { c.Theme = "b" },
+		"focus_indicator: both\nfocus_indicator: ''\nkeys:\n  copy: a\n  copy: ''": func(*config.Config) {},
+		"one_line_wrap_width: 9\none_line_wrap_width: 0":                           func(*config.Config) {},
 		// The keys section ends at the next unindented line.
 		"keys:\n  copy: a\ntheme: terminal\ncopy: b": func(c *config.Config) {
 			c.Keys.Copy = "a"
