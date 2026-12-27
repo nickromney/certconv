@@ -242,3 +242,56 @@ func TestContentViews_9_LoadersDoNotShareThePasswordMap(t *testing.T) {
 	d.enterPassword("secret")
 	<-done
 }
+
+// hold splits off the messages of one type, undelivered.
+func hold[T tea.Msg](msgs []tea.Msg) (held []T, rest []tea.Msg) {
+	for _, msg := range msgs {
+		if h, ok := msg.(T); ok {
+			held = append(held, h)
+		} else {
+			rest = append(rest, msg)
+		}
+	}
+	return held, rest
+}
+
+func TestContentViews_10_LateSummaryFailureDoesNotOverwrite(t *testing.T) {
+	p := faultsPFX(t)
+	d := newViewDriver(t, filepath.Dir(p), false)
+	late, rest := hold[CertSummaryMsg](d.send(FileSelectedMsg{Path: p})) // loaded with no password, still running
+	d.settle(rest)
+	d.settle(d.goTo(contentPaneModeDetails))
+	for _, r := range "secret" {
+		d.send(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+	}
+	d.settle(d.key(tea.KeyEnter))
+	if d.m.infoPane.inlineErrText != "" || d.m.infoPane.summary == nil {
+		t.Fatalf("summary should load with the right password, got error %q", d.m.infoPane.inlineErrText)
+	}
+	if len(late) != 1 || late[0].Err == nil {
+		t.Fatalf("expected one failed summary from before the password, got %+v", late)
+	}
+	d.settle([]tea.Msg{late[0]})
+	if d.m.infoPane.inlineErrText != "" {
+		t.Errorf("FAULT: a summary failure from before the password replaced the good summary: %q", d.m.infoPane.inlineErrText)
+	}
+}
+
+func TestContentViews_11_KeySearchFromAnEarlierSelectionDoesNotClearTheMatch(t *testing.T) {
+	a, b := testutil.MakeCertPair(t), testutil.MakeCertPair(t)
+	d := newViewDriver(t, a.Dir, false)
+	first := d.settleExceptKey(d.send(FileSelectedMsg{Path: a.CertPath})) // the search of the first selection
+	d.settle(d.send(FileSelectedMsg{Path: b.CertPath}))
+	d.settle(d.send(FileSelectedMsg{Path: a.CertPath}))
+	if d.m.autoMatchedKeyPath == "" {
+		t.Fatal("the second selection of the certificate should match its key")
+	}
+	// The first search was cancelled when the file changed; its failure arrives last.
+	first.KeyPath, first.Err = "", context.Canceled
+	d.settle([]tea.Msg{first})
+	if d.m.autoMatchedKeyPath == "" {
+		t.Error("FAULT: a cancelled search from an earlier selection cleared the current key match")
+	}
+	d.settle(d.goTo(contentPaneModeModulus))
+	d.want(strings.Contains(d.screen(), "Auto-matched key"), "Modulus lost the comparison with the matched key")
+}

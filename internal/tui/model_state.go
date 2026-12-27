@@ -63,6 +63,7 @@ type Model struct {
 	selectedFile         string
 	selectedType         cert.FileType
 	autoMatchedKeyPath   string
+	selection            int // counts file selections, so a result can say which one it is for
 	statusMsg            string
 	statusIsErr          bool
 	quitArmed            bool

@@ -45,7 +45,7 @@ func (m Model) loadCertSummary(path string) tea.Cmd {
 	pw := m.pfxPassword(path) // read here: Update writes the map while loads run
 	return func() tea.Msg {
 		s, err := m.engine.SummaryTrustingName(m.ctx(), path, pw)
-		return CertSummaryMsg{Path: path, Summary: s, Err: err}
+		return CertSummaryMsg{Path: path, Selection: m.selection, Password: pw, Summary: s, Err: err}
 	}
 }
 

@@ -23,9 +23,11 @@ type FileFocusDebouncedMsg struct {
 
 // CertSummaryMsg carries the parsed cert summary.
 type CertSummaryMsg struct {
-	Path    string
-	Summary *cert.CertSummary
-	Err     error
+	Path      string
+	Selection int    // which selection of the file it was loaded for
+	Password  string // the PFX password it was loaded with
+	Summary   *cert.CertSummary
+	Err       error
 }
 
 // StatusMsg sets a temporary status message in the status bar.
@@ -55,7 +57,8 @@ type RefreshFilesMsg struct{}
 
 // AutoKeyMatchMsg carries the result of opportunistic key matching.
 type AutoKeyMatchMsg struct {
-	CertPath string
-	KeyPath  string // empty if no match found
-	Err      error
+	CertPath  string
+	Selection int    // which selection of the certificate the search was for
+	KeyPath   string // empty if no match found
+	Err       error
 }

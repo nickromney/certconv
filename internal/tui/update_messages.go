@@ -130,6 +130,7 @@ func (m Model) updateFileSelected(msg FileSelectedMsg) (tea.Model, tea.Cmd) {
 	m.loadCancel = cancel
 
 	m.selectedFile = path
+	m.selection++
 	m.selectedType = cert.FileTypeUnknown
 	m.autoMatchedKeyPath = ""
 	m.statusMsg = ""
@@ -148,8 +149,10 @@ func (m Model) updateFileSelected(msg FileSelectedMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) updateCertSummary(msg CertSummaryMsg) (tea.Model, tea.Cmd) {
-	// Ignore stale results.
-	if msg.Path == "" || msg.Path != m.selectedFile {
+	// Ignore stale results: for another file, for an earlier selection of this
+	// one, or loaded before the password now held was entered.
+	if msg.Path == "" || msg.Path != m.selectedFile || msg.Selection != m.selection ||
+		msg.Password != m.pfxPassword(msg.Path) {
 		return m, nil
 	}
 
@@ -195,8 +198,9 @@ func (m Model) updateCertSummary(msg CertSummaryMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m *Model) updateAutoKeyMatch(msg AutoKeyMatchMsg) tea.Cmd {
-	// Ignore stale results.
-	if msg.CertPath == "" || msg.CertPath != m.selectedFile {
+	// Ignore stale results: for another file, or for an earlier selection of
+	// this one, whose cancelled search would otherwise clear the current match.
+	if msg.CertPath == "" || msg.CertPath != m.selectedFile || msg.Selection != m.selection {
 		return nil
 	}
 
@@ -223,7 +227,7 @@ func (m Model) autoMatchEnabled() bool {
 func (m Model) autoMatchKeyCmd(certPath string) tea.Cmd {
 	return func() tea.Msg {
 		keyPath, err := m.engine.FindMatchingKey(m.ctx(), certPath)
-		return AutoKeyMatchMsg{CertPath: certPath, KeyPath: keyPath, Err: err}
+		return AutoKeyMatchMsg{CertPath: certPath, Selection: m.selection, KeyPath: keyPath, Err: err}
 	}
 }
 
