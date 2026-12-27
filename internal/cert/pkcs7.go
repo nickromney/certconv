@@ -72,21 +72,8 @@ func (e *Engine) FromP7B(ctx context.Context, path, outDir string) (*FromP7BResu
 		return nil, err
 	}
 
-	// Split PEM output into individual certificate blocks.
-	var blocks []*pem.Block
-	rest := stdout
-	for {
-		block, r := pem.Decode(rest)
-		if block == nil {
-			break
-		}
-		rest = r
-		if block.Type == "CERTIFICATE" {
-			blocks = append(blocks, block)
-		}
-	}
-
-	if len(blocks) == 0 {
+	certs := PEMCerts(stdout)
+	if len(certs) == 0 {
 		return nil, fmt.Errorf("no certificates found in P7B file")
 	}
 
@@ -97,9 +84,9 @@ func (e *Engine) FromP7B(ctx context.Context, path, outDir string) (*FromP7BResu
 	base := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
 	result := &FromP7BResult{}
 
-	for i, block := range blocks {
+	for i, c := range certs {
 		var buf bytes.Buffer
-		if err := pem.Encode(&buf, block); err != nil {
+		if err := pem.Encode(&buf, &pem.Block{Type: "CERTIFICATE", Bytes: c.DER}); err != nil {
 			return nil, fmt.Errorf("encode cert %d: %w", i, err)
 		}
 

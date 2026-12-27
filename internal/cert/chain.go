@@ -34,12 +34,17 @@ func OrderChain(path string) (*ChainResult, []byte, error) {
 
 // OrderChainFromPEM orders certificates from PEM bytes.
 func OrderChainFromPEM(data []byte) (*ChainResult, []byte, error) {
-	certs, blocks, err := parsePEMCerts(data)
-	if err != nil {
-		return nil, nil, err
-	}
-	if len(certs) == 0 {
+	// Strict: one unreadable certificate fails the whole chain.
+	loaded := PEMCerts(data)
+	if len(loaded) == 0 {
 		return nil, nil, fmt.Errorf("no certificates found in PEM data")
+	}
+	var certs []*x509.Certificate
+	for _, l := range loaded {
+		if l.Err != nil {
+			return nil, nil, fmt.Errorf("parse certificate: %w", l.Err)
+		}
+		certs = append(certs, l.Cert)
 	}
 
 	ordered, warnings := orderCerts(certs)
@@ -56,42 +61,12 @@ func OrderChainFromPEM(data []byte) (*ChainResult, []byte, error) {
 			IsCA:         c.IsCA,
 			IsSelfSigned: c.Subject.String() == c.Issuer.String(),
 		})
-		if err := pem.Encode(&pemBuf, blocks[idx]); err != nil {
+		if err := pem.Encode(&pemBuf, &pem.Block{Type: "CERTIFICATE", Bytes: c.Raw}); err != nil {
 			return nil, nil, fmt.Errorf("encode PEM: %w", err)
 		}
 	}
 
 	return result, pemBuf.Bytes(), nil
-}
-
-// parsePEMCerts decodes every certificate block (see CertBlockDER) from PEM data.
-func parsePEMCerts(data []byte) ([]*x509.Certificate, []*pem.Block, error) {
-	var certs []*x509.Certificate
-	var blocks []*pem.Block
-	rest := data
-	for {
-		block, r := pem.Decode(rest)
-		if block == nil {
-			break
-		}
-		rest = r
-		der, ok := CertBlockDER(block)
-		if !ok {
-			continue
-		}
-		c, err := x509.ParseCertificate(der)
-		if err != nil {
-			return nil, nil, fmt.Errorf("parse certificate: %w", err)
-		}
-		if block.Type != "CERTIFICATE" {
-			// Written back out as a plain certificate, which every reader
-			// of the ordered chain accepts.
-			block = &pem.Block{Type: "CERTIFICATE", Bytes: der}
-		}
-		certs = append(certs, c)
-		blocks = append(blocks, block)
-	}
-	return certs, blocks, nil
 }
 
 // orderCerts returns indices into certs in leaf→intermediate→root order.
