@@ -10,6 +10,7 @@ import (
 	"github.com/nickromney/certconv/internal/cert"
 	"github.com/nickromney/certconv/internal/cli"
 	"github.com/nickromney/certconv/internal/config"
+	"github.com/nickromney/certconv/internal/safetext"
 	"github.com/nickromney/certconv/internal/tui"
 )
 
@@ -26,7 +27,7 @@ func main() {
 	runTUI := func(startDir string) error {
 		cfg, err := config.Load()
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "Warning: %v\n", err)
+			fmt.Fprintf(os.Stderr, "Warning: %s\n", safetext.Block(err.Error()))
 		}
 		startPath := strings.TrimSpace(startDir)
 		initialSelection := ""
@@ -56,13 +57,13 @@ func main() {
 	}
 	root := cli.NewRootCmd(engine, runTUI, buildInfo)
 	if err := root.Execute(); err != nil {
-		if code, silent, ok := cli.ExitCode(err); ok {
-			if !silent {
-				fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-			}
-			os.Exit(code)
+		code, silent, ok := cli.ExitCode(err)
+		if !ok {
+			code = 1
 		}
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-		os.Exit(1)
+		if !silent {
+			cli.PrintError(os.Stderr, err)
+		}
+		os.Exit(code)
 	}
 }

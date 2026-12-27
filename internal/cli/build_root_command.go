@@ -190,7 +190,11 @@ func runQuickDER(cmd *cobra.Command, engine *cert.Engine, args []string, passwor
 	if err != nil {
 		return err
 	}
-	_, err = cmd.OutOrStdout().Write(out)
+	stdout := cmd.OutOrStdout()
+	if f, ok := stdout.(*os.File); ok && isTerminalFn(f) {
+		return &ExitError{Code: 2, Msg: "--der writes binary data, which can corrupt a terminal (redirect it: certconv FILE --der > out.der)"}
+	}
+	_, err = stdout.Write(out)
 	return err
 }
 
@@ -221,9 +225,9 @@ func buildVersionCommand(buildInfo BuildInfo) *cobra.Command {
 		Short: "Show build information",
 		Args:  cobra.NoArgs,
 		Run: func(cmd *cobra.Command, args []string) {
-			fmt.Fprintf(outStdout, "certconv %s\n", buildInfo.Version)
-			fmt.Fprintf(outStdout, "build_time: %s\n", buildInfo.BuildTime)
-			fmt.Fprintf(outStdout, "git_commit: %s\n", buildInfo.GitCommit)
+			printBlock("certconv " + buildInfo.Version + "\n" +
+				"build_time: " + buildInfo.BuildTime + "\n" +
+				"git_commit: " + buildInfo.GitCommit + "\n")
 		},
 	}
 }

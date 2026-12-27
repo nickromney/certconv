@@ -199,6 +199,8 @@ certconv myfile.pfx -d > myfile.der
 printf '%s' "$PFX_PASSWORD" | certconv myfile.pfx -d --password-stdin > myfile.der
 ```
 
+The output is binary, so `-d` refuses to write to a terminal. Redirect or pipe it.
+
 ## TUI
 
 ### Launch

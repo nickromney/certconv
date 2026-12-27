@@ -1,12 +1,14 @@
 package cli
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"strings"
 
+	"github.com/nickromney/certconv/internal/safetext"
 	"github.com/spf13/cobra"
 )
 
@@ -46,11 +48,37 @@ func sym(unicode, ascii string) string {
 	return ascii
 }
 
+// The functions below are the only ones that print for people. Each makes its
+// text safe for a terminal, because names, certificate fields and openssl's
+// messages come from whoever made the file.
+
+// line is safetext.Line, in ASCII if the output is.
+func line(s string) string {
+	return asciiMark(safetext.Line(s))
+}
+
+func asciiMark(s string) string {
+	if outOpt.unicode {
+		return s
+	}
+	return strings.ReplaceAll(s, "\ufffd", "?")
+}
+
+// printBlock prints text that has lines of its own.
+func printBlock(s string) {
+	fmt.Fprint(outStdout, asciiMark(safetext.Block(s)))
+}
+
+// PrintError reports the error a command ended with.
+func PrintError(w io.Writer, err error) {
+	fmt.Fprintf(w, "Error: %s\n", asciiMark(safetext.Block(err.Error())))
+}
+
 func info(msg string) {
 	if outOpt.quiet {
 		return
 	}
-	fmt.Fprintf(outStdout, "%si%s  %s\n", colorSeq("\033[0;34m"), colorSeq("\033[0m"), msg)
+	fmt.Fprintf(outStdout, "%si%s  %s\n", colorSeq("\033[0;34m"), colorSeq("\033[0m"), line(msg))
 }
 
 func success(msg string) {
@@ -58,7 +86,7 @@ func success(msg string) {
 		return
 	}
 	g := sym("✓", "OK")
-	fmt.Fprintf(outStdout, "%s%s%s  %s\n", colorSeq("\033[0;32m"), g, colorSeq("\033[0m"), msg)
+	fmt.Fprintf(outStdout, "%s%s%s  %s\n", colorSeq("\033[0;32m"), g, colorSeq("\033[0m"), line(msg))
 }
 
 func warn(msg string) {
@@ -66,12 +94,12 @@ func warn(msg string) {
 		return
 	}
 	g := sym("!", "WARN")
-	fmt.Fprintf(outStdout, "%s%s%s  %s\n", colorSeq("\033[0;33m"), g, colorSeq("\033[0m"), msg)
+	fmt.Fprintf(outStdout, "%s%s%s  %s\n", colorSeq("\033[0;33m"), g, colorSeq("\033[0m"), line(msg))
 }
 
 func errMsg(msg string) {
 	g := sym("x", "ERR")
-	fmt.Fprintf(outStderr, "%s%s%s  %s\n", colorSeq("\033[0;31m"), g, colorSeq("\033[0m"), msg)
+	fmt.Fprintf(outStderr, "%s%s%s  %s\n", colorSeq("\033[0;31m"), g, colorSeq("\033[0m"), line(msg))
 }
 
 func step(msg string) {
@@ -79,10 +107,15 @@ func step(msg string) {
 		return
 	}
 	g := sym("→", ">")
-	fmt.Fprintf(outStdout, "%s%s%s  %s\n", colorSeq("\033[0;90m"), g, colorSeq("\033[0m"), msg)
+	fmt.Fprintf(outStdout, "%s%s%s  %s\n", colorSeq("\033[0;90m"), g, colorSeq("\033[0m"), line(msg))
 }
 
 func kv(key, value string) {
+	kvStyled(key, line(value))
+}
+
+// kvStyled is kv for a value the program styled itself, which is printed as is.
+func kvStyled(key, value string) {
 	key = strings.TrimSpace(key)
 	if key == "" {
 		fmt.Fprintf(outStdout, "  %s\n", value)
@@ -91,20 +124,24 @@ func kv(key, value string) {
 	fmt.Fprintf(outStdout, "  %s%s:%s %s\n", colorSeq("\033[1m"), key, colorSeq("\033[0m"), value)
 }
 
-func jsonEncoder(cmd *cobra.Command) *json.Encoder {
-	enc := json.NewEncoder(cmd.OutOrStdout())
-	enc.SetEscapeHTML(false)
-	return enc
-}
-
 func writeJSON(cmd *cobra.Command, v any) error {
-	return jsonEncoder(cmd).Encode(v)
+	return encodeJSON(cmd, v, "")
 }
 
 func writeJSONIndent(cmd *cobra.Command, v any) error {
-	enc := jsonEncoder(cmd)
-	enc.SetIndent("", "  ")
-	return enc.Encode(v)
+	return encodeJSON(cmd, v, "  ")
+}
+
+func encodeJSON(cmd *cobra.Command, v any, indent string) error {
+	var doc bytes.Buffer
+	enc := json.NewEncoder(&doc)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", indent)
+	if err := enc.Encode(v); err != nil {
+		return err
+	}
+	_, err := cmd.OutOrStdout().Write(safetext.JSON(doc.Bytes()))
+	return err
 }
 
 // writeJSONVerdict writes v, then exits 1 silently when the check did not pass.

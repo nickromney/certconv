@@ -9,6 +9,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/nickromney/certconv/internal/safetext"
 )
 
 // inputState holds the transient state for multi-step input prompts
@@ -222,7 +223,7 @@ func (m Model) renderInput() string {
 
 	note := ""
 	if strings.TrimSpace(m.input.note) != "" {
-		note = " [" + strings.TrimSpace(m.input.note) + "]"
+		note = " [" + safetext.Line(strings.TrimSpace(m.input.note)) + "]"
 	}
 
 	cursor := lipgloss.NewStyle().
@@ -230,7 +231,7 @@ func (m Model) renderInput() string {
 		Render("_")
 	cursorW := lipgloss.Width("_")
 
-	renderValue := m.input.value
+	renderValue := safetext.Line(m.input.value)
 	if m.input.mode == "password" {
 		renderValue = strings.Repeat("*", len(m.input.value))
 	}

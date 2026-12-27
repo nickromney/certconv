@@ -7,6 +7,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/nickromney/certconv/internal/cert"
+	"github.com/nickromney/certconv/internal/safetext"
 )
 
 type contentPaneMode int
@@ -167,7 +168,7 @@ func (m contentPaneMode) CopyLabel() string { return contentViews[m].copyLabel }
 
 func (cp *contentPane) titleText() string {
 	if cp.fileName != "" {
-		return cp.mode.Title() + " [" + cp.fileName + "]"
+		return cp.mode.Title() + " [" + safetext.Line(cp.fileName) + "]"
 	}
 	return cp.mode.Title()
 }
@@ -180,7 +181,7 @@ func (cp *contentPane) refreshViewport(resetScroll bool) {
 }
 
 // viewText renders the current mode for display. The text and errors come from
-// an untrusted file, so each goes through displaySafe before it is styled.
+// an untrusted file, so each goes through safetext before it is styled.
 func (cp *contentPane) viewText() string {
 	dim := lipgloss.NewStyle().Foreground(paneDimColor)
 	st, text := cp.visible()
@@ -192,11 +193,11 @@ func (cp *contentPane) viewText() string {
 	case st.status == viewFailed && cert.IsPFXIncorrectPassword(st.err):
 		text = errorStyle.Render("PFX password required (cycle to Details in pane 3 to enter password).")
 	case st.status == viewFailed:
-		text = errorStyle.Render(displaySafe(st.err.Error()))
+		text = errorStyle.Render(safetext.Block(st.err.Error()))
 	case st.body.note != "":
-		text = displaySafe(wrapFixed(text, cp.wrapWidth)) + "\n\n" + dim.Render(st.body.note)
+		text = wrapFixed(safetext.Block(text), cp.wrapWidth) + "\n\n" + dim.Render(st.body.note)
 	default:
-		text = displaySafe(text)
+		text = safetext.Block(text)
 	}
 	if contentViews[cp.mode].lastAction {
 		return cp.withLastAction(text)
@@ -209,29 +210,27 @@ func (cp *contentPane) withLastAction(text string) string {
 		return text
 	}
 	sep := "\n\n" + lipgloss.NewStyle().Foreground(paneDimColor).Render("Last action:") + "\n"
-	lastAction := displaySafe(cp.lastActionText)
+	lastAction := safetext.Block(cp.lastActionText)
 	if cp.lastActionIsErr {
 		return text + sep + errorStyle.Render(lastAction)
 	}
 	return text + sep + lastAction
 }
 
+// wrapFixed starts a new line after every width characters.
 func wrapFixed(s string, width int) string {
-	if width <= 0 || s == "" {
+	if width <= 0 {
 		return s
 	}
-
-	// Note: this is for base64-ish content; we keep it byte-based for simplicity.
 	var b strings.Builder
-	for i := 0; i < len(s); i += width {
-		end := i + width
-		if end > len(s) {
-			end = len(s)
-		}
-		b.WriteString(s[i:end])
-		if end < len(s) {
+	n := 0
+	for _, r := range s {
+		if n == width {
 			b.WriteByte('\n')
+			n = 0
 		}
+		b.WriteRune(r)
+		n++
 	}
 	return b.String()
 }

@@ -8,6 +8,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/nickromney/certconv/internal/safetext"
 )
 
 func (m Model) View() string {
@@ -87,7 +88,7 @@ func (m Model) renderPanes() string {
 		topTitle = fmt.Sprintf("Summary [%s]", m.selectedType)
 	}
 	if strings.TrimSpace(m.selectedFile) != "" {
-		topTitle = fmt.Sprintf("%s [%s]", topTitle, filepath.Base(m.selectedFile))
+		topTitle = fmt.Sprintf("%s [%s]", topTitle, safetext.Line(filepath.Base(m.selectedFile)))
 	}
 
 	return renderGrid(
@@ -168,7 +169,7 @@ func (m Model) overlayToast(screen string) string {
 		title := paneHeaderActiveStyle.Render("Output Command")
 		cmdLine := lipgloss.NewStyle().
 			Foreground(paneTextColor).
-			Render(m.opensslCommandText)
+			Render(safetext.Block(m.opensslCommandText))
 		hint := lipgloss.NewStyle().
 			Foreground(paneDimColor).
 			Render("Esc/o to close   " + m.keyCopy + " to copy")
@@ -199,7 +200,7 @@ func (m Model) overlayToast(screen string) string {
 		BorderForeground(successColor).
 		Bold(true).
 		Padding(0, 2).
-		Render(m.toastText)
+		Render(safetext.Block(m.toastText))
 	return m.overlayModal(screen, toast)
 }
 
@@ -336,7 +337,7 @@ func (m Model) renderStatusBar() string {
 		if m.statusIsErr {
 			msgStyle = errorStyle
 		}
-		rightSegments = append(rightSegments, styledTextSegment(m.statusMsg, msgStyle))
+		rightSegments = append(rightSegments, styledTextSegment(safetext.Line(m.statusMsg), msgStyle))
 	}
 
 	right, rightW := fitSuffixSegments(rightSegments, innerW, sep)
@@ -431,7 +432,7 @@ func (m Model) helpText() string {
 		{
 			title: "Config",
 			items: []helpItem{
-				{key: m.configPath, desc: "YAML (optional); env vars override"},
+				{key: safetext.Line(m.configPath), desc: "YAML (optional); env vars override"},
 				{key: "auto_match_key", desc: "true/false"},
 				{key: "one_line_wrap_width", desc: "Default: 64"},
 				{key: "file_pane_width_pct", desc: "Default: 28"},

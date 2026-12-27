@@ -9,7 +9,8 @@ decisions and patterns that matter if you're reading or modifying the code.
 internal/
 ├── cert/       Engine + all certificate operations (openssl wrapper, detection, conversion)
 ├── cli/        Cobra command tree, output formatting, secret handling
-├── config/     YAML config loading/saving (hand-rolled, no dependency)
+├── config/     YAML config loading (hand-rolled, no dependency)
+├── safetext/   Makes untrusted text safe to print on a terminal
 └── tui/        Bubbletea TUI (file browser, panes, actions, themes)
 ```
 
@@ -217,6 +218,28 @@ which asks openssl as well.
 The TUI's "Parsed" view (`parsedview.go`) renders the `crypto/x509` data
 directly, providing a fully Go-native view that doesn't depend on openssl at
 all.
+
+## Untrusted text
+
+A file's contents, its name, the fields of its certificate and what openssl
+says about them are chosen by whoever made it. A terminal acts on the control
+characters in such text, so none is printed as it is. `safetext` replaces
+control characters, invalid UTF-8 and the characters that reorder text with
+U+FFFD (`?` in ASCII output): `Line` also replaces newlines, for text that is
+part of one line, and `Block` keeps them.
+
+- **CLI:** the helpers in `output.go` do it, and nothing else in `cli` prints
+  text. `--json` escapes the same characters and loses nothing. `--der` writes
+  raw bytes, so it refuses to write to a terminal.
+- **TUI:** each pane does it as it renders, before styling. Copying gives the
+  original text.
+
+Verified by: `FuzzOutputIsSafe` in `internal/safetext`,
+`TestCommandsCannotSendControlSequencesToTheTerminal` in
+`internal/cli/terminal_safety_test.go`,
+`TestTheCLIPrintsOnlyThroughItsSafeHelpers` in `test/arch/invariants_test.go`,
+and in `internal/tui`, `terminal_escape_test.go` (contents) and
+`terminal_names_test.go` (names, on every screen that shows one).
 
 ## cli: secret input hierarchy
 

@@ -340,6 +340,31 @@ func TestLayeringHoldsThroughIndirectImports(t *testing.T) {
 	}
 }
 
+// docs/INTERNALS.md, "Untrusted text": the CLI prints for people only through the
+// helpers in output.go, which make text safe for a terminal. A command that
+// printed a name directly would go around them.
+func TestTheCLIPrintsOnlyThroughItsSafeHelpers(t *testing.T) {
+	seen := 0
+	for _, file := range productionFiles(t) {
+		if !strings.HasPrefix(file.rel, "internal/cli/") || file.rel == "internal/cli/output.go" {
+			continue
+		}
+		file.eachCall(func(enclosing, pkg, name string, call *ast.CallExpr) {
+			if pkg != "fmt" || (!strings.HasPrefix(name, "Fprint") && !strings.HasPrefix(name, "Print")) {
+				return
+			}
+			seen++
+			blankLine := name == "Fprintln" && len(call.Args) == 1
+			if !blankLine && enclosing != "warnInlineSecretFlag" { // prints a flag's name
+				t.Errorf("%s: %s prints with fmt.%s; use kv, printBlock or another helper in output.go", file.pos(call), enclosing, name)
+			}
+		})
+	}
+	if seen == 0 {
+		t.Fatal("found no printing in internal/cli; the scan is not looking at the code")
+	}
+}
+
 // docs/INTERNALS.md: "Passwords are never passed via CLI arguments."
 //
 // internal/cert proves this per operation with a recording executor; this

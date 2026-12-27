@@ -74,7 +74,7 @@ func printSummaryHuman(s *cert.CertSummary) {
 		}
 		// Keep the dates as they are for scripts; flag problems on their own line.
 		if status := validityStatus(s, time.Now()); status != "" {
-			kv("Status", status)
+			kvStyled("Status", status)
 		}
 		if s.Serial != "" {
 			kv("Serial", s.Serial)
@@ -129,7 +129,7 @@ func buildShowFullCommand(engine *cert.Engine, pathInput *pathInputOptions) *cob
 				return err
 			}
 
-			fmt.Fprint(outStdout, d.RawText)
+			printBlock(d.RawText)
 			return nil
 		},
 	}

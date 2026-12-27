@@ -50,7 +50,7 @@ func buildVerifyCommand(engine *cert.Engine, pathInput *pathInputOptions) *cobra
 
 			errMsg("Chain verification failed")
 			fmt.Fprintln(outStdout)
-			fmt.Fprintf(outStdout, "  %s\n", result.Output)
+			printBlock("  " + result.Output + "\n")
 			if result.Details != "" {
 				fmt.Fprintln(outStdout)
 				warn(result.Details)

@@ -10,6 +10,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/nickromney/certconv/internal/cert"
+	"github.com/nickromney/certconv/internal/safetext"
 )
 
 type pickerEntry struct {
@@ -260,7 +261,7 @@ func (p fzfPanel) View(totalW, _ int, listHeight int) string {
 
 	var lines []string
 	lines = append(lines, paneHeaderActiveStyle.Render(" File Picker "))
-	lines = append(lines, lipgloss.NewStyle().Foreground(paneDimColor).Render(fitTail(p.rootDir, innerW)))
+	lines = append(lines, lipgloss.NewStyle().Foreground(paneDimColor).Render(fitTail(safetext.Line(p.rootDir), innerW)))
 	lines = append(lines, "")
 	queryPrefix := "Query: "
 	queryCursor := "▌"
@@ -279,7 +280,7 @@ func (p fzfPanel) View(totalW, _ int, listHeight int) string {
 		}
 	}
 	queryLine := queryPrefixRendered +
-		queryTextRendered.Render(fitTail(p.query, queryMax)) +
+		queryTextRendered.Render(fitTail(safetext.Line(p.query), queryMax)) +
 		queryCursorRendered
 	if countRendered != "" {
 		gap := innerW - lipgloss.Width(queryLine) - lipgloss.Width(countRendered)
@@ -291,7 +292,7 @@ func (p fzfPanel) View(totalW, _ int, listHeight int) string {
 	lines = append(lines, "")
 
 	if strings.TrimSpace(p.errText) != "" {
-		lines = append(lines, errorStyle.Render(truncateEndWidth("Error: "+p.errText, innerW)))
+		lines = append(lines, errorStyle.Render(truncateEndWidth("Error: "+safetext.Line(p.errText), innerW)))
 		lines = append(lines, "")
 	}
 
@@ -302,7 +303,7 @@ func (p fzfPanel) View(totalW, _ int, listHeight int) string {
 		end := min(len(p.filter), start+listHeight)
 		for i := start; i < end; i++ {
 			e := p.filter[i]
-			row := fitTail(e.name, innerW-2)
+			row := fitTail(safetext.Line(e.name), innerW-2)
 			if i == p.cursor {
 				row = lipgloss.NewStyle().
 					Foreground(bgColor).

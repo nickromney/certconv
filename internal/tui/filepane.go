@@ -9,6 +9,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/nickromney/certconv/internal/cert"
+	"github.com/nickromney/certconv/internal/safetext"
 )
 
 // fileEntry represents a single file/directory in the listing.
@@ -258,11 +259,11 @@ func (fp *filePane) View(focused bool) string {
 
 	for i := fp.offset; i < end; i++ {
 		entry := fp.entries[i]
-		line := entry.name
+		line := safetext.Line(entry.name)
 
 		// Keep some room for cursor marker/padding.
-		if fp.width > 6 && len(line) > fp.width-4 {
-			line = line[:fp.width-7] + "..."
+		if fp.width > 6 {
+			line = truncateEndWidth(line, fp.width-4)
 		}
 
 		if i == fp.cursor {
