@@ -78,17 +78,7 @@ func (e *Engine) FromPFX(ctx context.Context, inputPath, outputDir, password str
 		"-passin", fdArg(0),
 	)
 	if err != nil {
-		perr := pfxReadError(err, stderr)
-		switch {
-		case IsPFXIncorrectPassword(perr):
-			return nil, fmt.Errorf("invalid PFX or wrong password: incorrect password")
-		case errors.Is(perr, ErrPFXNotPKCS12):
-			return nil, fmt.Errorf("file is not a valid PKCS#12/PFX file")
-		case errors.Is(perr, ErrPFXLegacyUnsupported):
-			return nil, fmt.Errorf("cannot read PFX: uses legacy encryption unsupported by OpenSSL (try enabling the legacy provider)")
-		default:
-			return nil, fmt.Errorf("invalid PFX: %s", strings.TrimSpace(perr.Error()))
-		}
+		return nil, extractionError(pfxReadError(err, stderr))
 	}
 
 	// This directory will contain a private key. Prefer a restrictive default.
@@ -157,6 +147,20 @@ func (e *Engine) FromPFX(ctx context.Context, inputPath, outputDir, password str
 		return nil, err
 	}
 	return result, nil
+}
+
+// extractionError words a pfxReadError result for someone extracting a PFX.
+func extractionError(perr error) error {
+	switch {
+	case IsPFXIncorrectPassword(perr):
+		return fmt.Errorf("invalid PFX or wrong password: incorrect password")
+	case errors.Is(perr, ErrPFXNotPKCS12):
+		return fmt.Errorf("file is not a valid PKCS#12/PFX file")
+	case errors.Is(perr, ErrPFXLegacyUnsupported):
+		return fmt.Errorf("cannot read PFX: uses legacy encryption unsupported by OpenSSL (try enabling the legacy provider)")
+	default:
+		return fmt.Errorf("invalid PFX: %s", strings.TrimSpace(perr.Error()))
+	}
 }
 
 // ToDER converts a PEM file to DER format.
