@@ -350,13 +350,17 @@ func TestTheCLIPrintsOnlyThroughItsSafeHelpers(t *testing.T) {
 			continue
 		}
 		file.eachCall(func(enclosing, pkg, name string, call *ast.CallExpr) {
-			if pkg != "fmt" || (!strings.HasPrefix(name, "Fprint") && !strings.HasPrefix(name, "Print")) {
+			// Also cobra's cmd.Println and a writer's own Write.
+			if !strings.HasPrefix(name, "Fprint") && !strings.HasPrefix(name, "Print") && !strings.HasPrefix(name, "Write") {
 				return
 			}
 			seen++
-			blankLine := name == "Fprintln" && len(call.Args) == 1
-			if !blankLine && enclosing != "warnInlineSecretFlag" { // prints a flag's name
-				t.Errorf("%s: %s prints with fmt.%s; use kv, printBlock or another helper in output.go", file.pos(call), enclosing, name)
+			switch {
+			case pkg == "fmt" && name == "Fprintln" && len(call.Args) == 1: // a blank line
+			case enclosing == "warnInlineSecretFlag": // prints a flag's name
+			case enclosing == "runQuickDER": // raw DER, never to a terminal
+			default:
+				t.Errorf("%s: %s prints with %s.%s; use kv, printBlock or another helper in output.go", file.pos(call), enclosing, pkg, name)
 			}
 		})
 	}

@@ -173,6 +173,10 @@ func runQuickDER(cmd *cobra.Command, engine *cert.Engine, args []string, passwor
 	if len(args) != 1 {
 		return &ExitError{Code: 2, Msg: "certconv --der requires exactly 1 FILE argument"}
 	}
+	stdout := cmd.OutOrStdout()
+	if f, ok := stdout.(*os.File); ok && isTerminalFn(f) {
+		return &ExitError{Code: 2, Msg: "--der writes binary data, which can corrupt a terminal (redirect it: certconv FILE --der > out.der)"}
+	}
 	if err := password.load(cmd); err != nil {
 		return err
 	}
@@ -189,10 +193,6 @@ func runQuickDER(cmd *cobra.Command, engine *cert.Engine, args []string, passwor
 	out, err := engine.DERBytes(context.Background(), input, password.value, keyPassword.value)
 	if err != nil {
 		return err
-	}
-	stdout := cmd.OutOrStdout()
-	if f, ok := stdout.(*os.File); ok && isTerminalFn(f) {
-		return &ExitError{Code: 2, Msg: "--der writes binary data, which can corrupt a terminal (redirect it: certconv FILE --der > out.der)"}
 	}
 	_, err = stdout.Write(out)
 	return err
