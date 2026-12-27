@@ -24,44 +24,13 @@ func (e *Engine) RSAModulus(ctx context.Context, path string) (string, error) {
 		return "", fmt.Errorf("detect type: %w", err)
 	}
 
-	var stdout, stderr []byte
-	switch ft {
-	case FileTypeCert, FileTypeCombined:
-		stdout, stderr, err = e.exec.Run(ctx, "x509", "-in", path, "-noout", "-modulus")
-	case FileTypeDER:
-		stdout, stderr, err = e.exec.Run(ctx, "x509", "-in", path, "-inform", "DER", "-noout", "-modulus")
-	case FileTypeKey:
-		stdout, stderr, err = e.exec.Run(ctx, "rsa", "-in", path, "-noout", "-modulus")
-	case FileTypePublicKey:
-		// Only support PEM public keys here. OpenSSH keys don't have an RSA modulus in this form.
-		if !hasPublicKeyMarker(path) {
-			return "", ErrNotRSA
-		}
-		stdout, stderr, err = e.exec.Run(ctx, "rsa", "-pubin", "-in", path, "-noout", "-modulus")
-	default:
-		return "", fmt.Errorf("unsupported file type: %s", ft)
-	}
-
-	// If the context was cancelled (rapid navigation), bubble that up.
+	args, err := modulusArgs(ft, path)
 	if err != nil {
-		if errors.Is(err, context.Canceled) {
-			return "", err
-		}
-
-		msg := strings.ToLower(strings.TrimSpace(string(stderr)))
-		if strings.Contains(msg, "non-rsa") ||
-			strings.Contains(msg, "not rsa") ||
-			strings.Contains(msg, "not an rsa key") ||
-			strings.Contains(msg, "expecting an rsa key") ||
-			strings.Contains(msg, "can't use -modulus") ||
-			strings.Contains(msg, "unknown option -modulus") ||
-			strings.Contains(msg, "expecting:") && strings.Contains(msg, "rsa") {
-			return "", ErrNotRSA
-		}
-		if strings.TrimSpace(string(stderr)) != "" {
-			return "", errors.New(strings.TrimSpace(string(stderr)))
-		}
 		return "", err
+	}
+	stdout, stderr, err := e.exec.Run(ctx, args...)
+	if err != nil {
+		return "", modulusError(err, stderr)
 	}
 
 	// For a non-RSA certificate openssl exits 0 and prints a sentence in place
@@ -72,6 +41,51 @@ func (e *Engine) RSAModulus(ctx context.Context, path string) (string, error) {
 		return "", ErrNotRSA
 	}
 	return mod, nil
+}
+
+// modulusArgs is the openssl command that prints the modulus of a file of type ft.
+func modulusArgs(ft FileType, path string) ([]string, error) {
+	switch ft {
+	case FileTypeCert, FileTypeCombined:
+		return []string{"x509", "-in", path, "-noout", "-modulus"}, nil
+	case FileTypeDER:
+		return []string{"x509", "-in", path, "-inform", "DER", "-noout", "-modulus"}, nil
+	case FileTypeKey:
+		return []string{"rsa", "-in", path, "-noout", "-modulus"}, nil
+	case FileTypePublicKey:
+		// Only support PEM public keys here. OpenSSH keys don't have an RSA modulus in this form.
+		if !hasPublicKeyMarker(path) {
+			return nil, ErrNotRSA
+		}
+		return []string{"rsa", "-pubin", "-in", path, "-noout", "-modulus"}, nil
+	default:
+		return nil, fmt.Errorf("unsupported file type: %s", ft)
+	}
+}
+
+// modulusError maps a failed openssl modulus command onto the error to return.
+func modulusError(err error, stderr []byte) error {
+	// If the context was cancelled (rapid navigation), bubble that up.
+	if errors.Is(err, context.Canceled) {
+		return err
+	}
+	if saysNotRSA(strings.ToLower(string(stderr))) {
+		return ErrNotRSA
+	}
+	return preferStderr(err, stderr)
+}
+
+// saysNotRSA reports whether openssl's message, in lower case, means that the
+// key is of another type.
+func saysNotRSA(lower string) bool {
+	return containsAny(lower,
+		"non-rsa",
+		"not rsa",
+		"not an rsa key",
+		"expecting an rsa key",
+		"can't use -modulus",
+		"unknown option -modulus",
+	) || strings.Contains(lower, "expecting:") && strings.Contains(lower, "rsa")
 }
 
 func isHex(s string) bool {
