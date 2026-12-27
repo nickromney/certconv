@@ -98,6 +98,11 @@ make docker
 docker run --rm -v "$PWD:/certs" certconv:dev show /certs/example.pem
 ```
 
+The image uses Alpine's openssl. `make docker-smoke` builds the image and then
+inspects and converts PEM, DER, modern PFX and legacy PFX files inside it. It
+needs a running Docker, so it is not part of the pre-push gate: run it after
+changing the `Dockerfile`. No release publishes an image.
+
 ### Alfred workflow (macOS)
 
 Package an installable workflow:
@@ -369,6 +374,7 @@ make check          # Run all quality checks (fmt, vet, lint, deadcode, test, vu
 make install        # Install to GOPATH/bin
 make man            # Generate man pages
 make docker         # Build Docker image
+make docker-smoke   # Build it, then test certconv against the image's openssl
 make help           # Show all targets
 ```
 
