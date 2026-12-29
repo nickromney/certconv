@@ -248,6 +248,11 @@ func (m Model) updateActionSelected(msg ActionSelectedMsg) (tea.Model, tea.Cmd) 
 }
 
 func (m *Model) updateActionResult(msg ActionResultMsg) {
+	// Ignore stale results: for another file, or for an earlier selection of this one.
+	if msg.Path != m.selectedFile || msg.Selection != m.selection {
+		return
+	}
+
 	m.statusMsg = msg.Message
 	m.statusIsErr = msg.IsErr
 	m.filePane.loadDir()

@@ -150,6 +150,10 @@ func (m Model) submitPFXPassword(password string) (tea.Model, tea.Cmd) {
 		m.pfxPasswords = map[string]string{}
 	}
 	m.pfxPasswords[path] = password
+	if path != m.selectedFile {
+		// Another file was selected while the prompt was open.
+		return m, nil
+	}
 
 	load := m.contentPane.invalidate(needsPassword, m.viewInputs(path, m.selectedType))
 	return m, tea.Batch(m.loadCertSummary(path), load)
@@ -168,12 +172,12 @@ func (m Model) expiryCmd(days int) tea.Cmd {
 	return func() tea.Msg {
 		r, err := m.engine.Expiry(context.Background(), m.selectedFile, days)
 		if err != nil {
-			return checkResult(err.Error(), "", false)
+			return m.checkResult(err.Error(), "", false)
 		}
 		if r.Valid {
-			return checkResult(fmt.Sprintf("Valid for %d more days (expires %s)", r.DaysLeft, r.ExpiryDate), "", true)
+			return m.checkResult(fmt.Sprintf("Valid for %d more days (expires %s)", r.DaysLeft, r.ExpiryDate), "", true)
 		}
-		return checkResult(fmt.Sprintf("Expires within %d days! (%s)", days, r.ExpiryDate), "", false)
+		return m.checkResult(fmt.Sprintf("Expires within %d days! (%s)", days, r.ExpiryDate), "", false)
 	}
 }
 
@@ -181,16 +185,16 @@ func (m Model) verifyCmd(caPath string) tea.Cmd {
 	return func() tea.Msg {
 		r, err := m.engine.VerifyChain(context.Background(), m.selectedFile, caPath)
 		if err != nil {
-			return checkResult(err.Error(), "", false)
+			return m.checkResult(err.Error(), "", false)
 		}
 		if r.Valid {
-			return checkResult("Certificate chain verified", r.Output, true)
+			return m.checkResult("Certificate chain verified", r.Output, true)
 		}
 		msg := "Chain verification failed"
 		if r.Details != "" {
 			msg += ": " + r.Details
 		}
-		return checkResult(msg, r.Output, false)
+		return m.checkResult(msg, r.Output, false)
 	}
 }
 
@@ -198,22 +202,22 @@ func (m Model) matchCmd(keyPath, keyPassword string) tea.Cmd {
 	return func() tea.Msg {
 		r, err := m.engine.MatchKeyToCert(context.Background(), m.selectedFile, keyPath, keyPassword)
 		if err != nil {
-			return checkResult(err.Error(), "", false)
+			return m.checkResult(err.Error(), "", false)
 		}
 		if r.Match {
-			return checkResult("Private key matches certificate", "", true)
+			return m.checkResult("Private key matches certificate", "", true)
 		}
-		return checkResult("Private key does NOT match certificate", "", false)
+		return m.checkResult("Private key does NOT match certificate", "", false)
 	}
 }
 
-// checkResult reports a finished check. Without details, the message is shown in
+// checkResult reports a finished check of the selected file. Without details, the message is shown in
 // their place.
-func checkResult(msg, details string, ok bool) ActionResultMsg {
+func (m Model) checkResult(msg, details string, ok bool) ActionResultMsg {
 	if strings.TrimSpace(details) == "" {
 		details = msg
 	}
-	return ActionResultMsg{Message: msg, Details: details, IsErr: !ok}
+	return ActionResultMsg{Path: m.selectedFile, Selection: m.selection, Message: msg, Details: details, IsErr: !ok}
 }
 
 // renderInput renders the input prompt bar.

@@ -189,7 +189,10 @@ certconv doctor                     # Check external tool availability
 certconv doctor --json              # Machine-readable output
 ```
 
-Reports status of: openssl, fzf.
+Reports status of: openssl, fzf. It also says when openssl is older than 3.5, or
+is LibreSSL. certconv still names the algorithm of post-quantum certificates and
+keys (ML-DSA, SLH-DSA, ML-KEM) then, but what it runs openssl for, such as
+converting or verifying them, needs OpenSSL 3.5 or newer.
 
 ### Quick DER to stdout
 

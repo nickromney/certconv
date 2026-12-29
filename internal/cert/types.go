@@ -17,7 +17,8 @@ const (
 	FileTypeUnknown   FileType = "unknown"
 )
 
-// KeyType represents the type of a private key.
+// KeyType represents the type of a private key: one of the constants below, or
+// the algorithm's name for a PKCS#8 key listed in algorithmNames.
 type KeyType string
 
 const (
@@ -38,13 +39,13 @@ type CertSummary struct {
 	// For key files
 	KeyType KeyType
 	// For public key files (PEM or OpenSSH).
-	PublicKeyAlgorithm string // e.g. "ssh-ed25519"
+	PublicKeyAlgorithm string // e.g. "ssh-ed25519", "ML-DSA-65"
 	PublicKeyComment   string
 
 	// Parsed from crypto/x509 when available.
 	SANs               []string // DNS names, IPs, emails, URIs
 	SignatureAlgorithm string
-	PublicKeyInfo      string // e.g. "RSA 2048", "ECDSA P-256"
+	PublicKeyInfo      string // e.g. "RSA 2048", "ECDSA P-256", "ML-DSA-65"
 	KeyUsage           []string
 	ExtKeyUsage        []string
 	IsCA               bool

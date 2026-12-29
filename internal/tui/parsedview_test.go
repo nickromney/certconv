@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -147,5 +148,17 @@ func TestRenderParsedCert_StatusMatchesValidity(t *testing.T) {
 				t.Errorf("expected %q in:\n%s", tc.want, out)
 			}
 		})
+	}
+}
+
+func TestRenderParsedCert_NamesPostQuantumAlgorithms(t *testing.T) {
+	out, err := renderParsedCert(filepath.Join("..", "cert", "testdata", "pqc", "slh-dsa-sha2-128s.pem"), "", nil, context.Background())
+	if err != nil {
+		t.Fatalf("renderParsedCert: %v", err)
+	}
+	for _, field := range []string{"Public Key Algorithm", "Signature Algorithm"} {
+		if !regexp.MustCompile(field + `:\s+SLH-DSA-SHA2-128s\n`).MatchString(out) {
+			t.Errorf("%s is not named:\n%s", field, out)
+		}
 	}
 }
