@@ -83,7 +83,7 @@ func TestFileAndDirectoryNamesCannotSendControlSequencesToTheTerminal(t *testing
 			return next.(Model)
 		}, "PWNED"},
 		"failed check": {func(m Model) Model {
-			next, _ := m.Update(ActionResultMsg{Message: "read " + path, Details: "read " + path, IsErr: true})
+			next, _ := m.Update(ActionResultMsg{Path: m.selectedFile, Selection: m.selection, Message: "read " + path, Details: "read " + path, IsErr: true})
 			m = next.(Model)
 			m.contentPane.SetMode(contentPaneModeDetails)
 			return m

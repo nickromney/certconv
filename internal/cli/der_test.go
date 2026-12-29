@@ -81,8 +81,8 @@ func TestAReadFailureSaysWhatOpenSSLSaid(t *testing.T) {
 		root.SetErr(&bytes.Buffer{})
 		root.SetArgs(args)
 		err := root.Execute()
-		// OpenSSL says "find or decode certificate", LibreSSL "load certificate".
-		if err == nil || !regexp.MustCompile("(decode|load) certificate").MatchString(err.Error()) {
+		// OpenSSL 3.5 says "find certificate", 4 "find or decode certificate", LibreSSL "load certificate".
+		if err == nil || !regexp.MustCompile("(find|decode|load) certificate").MatchString(err.Error()) {
 			t.Errorf("%s: got %v", args[0], err)
 		}
 	}

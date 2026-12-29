@@ -208,6 +208,10 @@ the guard in `FromDER` and cheap enough to run on every candidate.
    and the other `EnrichSummary` fields are added if Go can parse the
    certificate openssl extracted.
 
+Algorithms that `crypto/x509` does not name, such as SLH-DSA and ML-KEM, are
+named from the object identifiers in `algorithm.go`. A certificate algorithm
+that is not listed there is shown as its identifier.
+
 Dates have one format, the one openssl prints, because scripts read them from
 `show --json`. The two readers word some fields differently: Go writes
 `CN=leaf,O=Acme` where openssl writes `O=Acme, CN=leaf`, and openssl pads serial

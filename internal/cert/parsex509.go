@@ -32,7 +32,7 @@ func ParseCertBytes(data []byte) (*x509.Certificate, error) {
 // EnrichSummary populates the crypto/x509 parsed fields on a CertSummary.
 func EnrichSummary(s *CertSummary, c *x509.Certificate) {
 	s.SANs = collectSANs(c)
-	s.SignatureAlgorithm = c.SignatureAlgorithm.String()
+	s.SignatureAlgorithm = SignatureAlgorithmName(c)
 	s.PublicKeyInfo = describePublicKey(c)
 	s.KeyUsage = describeKeyUsage(c.KeyUsage)
 	s.ExtKeyUsage = describeExtKeyUsage(c.ExtKeyUsage)
@@ -63,7 +63,10 @@ func describePublicKey(c *x509.Certificate) string {
 	case ed25519.PublicKey:
 		return "Ed25519"
 	default:
-		return c.PublicKeyAlgorithm.String()
+		if name := spkiName(c.RawSubjectPublicKeyInfo); name != "" {
+			return name
+		}
+		return PublicKeyAlgorithmName(c)
 	}
 }
 

@@ -142,9 +142,9 @@ func (v *parsedView) validity(c *x509.Certificate, now time.Time) {
 
 func (v *parsedView) keyAndSignature(c *x509.Certificate) {
 	v.section("Key & Signature")
-	v.field("Public Key Algorithm", c.PublicKeyAlgorithm.String())
+	v.field("Public Key Algorithm", cert.PublicKeyAlgorithmName(c))
 	v.field("Public Key", describePublicKeyBrief(c))
-	v.field("Signature Algorithm", c.SignatureAlgorithm.String())
+	v.field("Signature Algorithm", cert.SignatureAlgorithmName(c))
 }
 
 func (v *parsedView) basicConstraints(c *x509.Certificate) {

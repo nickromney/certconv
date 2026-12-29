@@ -67,6 +67,9 @@ func summaryInProcess(path string, data []byte, password string) (*CertSummary, 
 
 	case FileTypeKey:
 		s.KeyType = detectKeyTypeIn(bytes.NewReader(data))
+		if name := pkcs8Name(data); name != "" {
+			s.KeyType = KeyType(name)
+		}
 
 	case FileTypePublicKey:
 		if line, err := ReadFirstNonEmptyLineBytes(data); err == nil {

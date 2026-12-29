@@ -38,9 +38,11 @@ type StatusMsg struct {
 
 // ActionResultMsg is sent when an action completes.
 type ActionResultMsg struct {
-	Message string
-	IsErr   bool
-	Details string
+	Path      string
+	Selection int // which selection of the file it was run for
+	Message   string
+	IsErr     bool
+	Details   string
 }
 
 // ToastMsg shows a centred overlay. Sticky toasts stay visible until dismissed.

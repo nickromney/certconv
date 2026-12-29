@@ -295,3 +295,52 @@ func TestContentViews_11_KeySearchFromAnEarlierSelectionDoesNotClearTheMatch(t *
 	d.settle(d.goTo(contentPaneModeModulus))
 	d.want(strings.Contains(d.screen(), "Auto-matched key"), "Modulus lost the comparison with the matched key")
 }
+
+func TestContentViews_12_PasswordForAnotherFileLeavesTheSelectedOneAlone(t *testing.T) {
+	p, pair := faultsPFX(t), testutil.MakeCertPair(t)
+	d := newViewDriver(t, filepath.Dir(p), true)
+	d.settle(d.send(FileSelectedMsg{Path: p}))
+	d.settle(d.goTo(contentPaneModeDetails))
+	if !d.m.input.active() {
+		t.Fatal("Details of a PFX should prompt")
+	}
+	d.settle(d.send(FileSelectedMsg{Path: pair.CertPath}))
+	details := func() string { return d.m.contentPane.views[contentPaneModeDetails].body.text }
+	before := details()
+	d.settle(d.enterPassword("secret"))
+	d.want(before != "" && details() == before, "the first file's Details replaced the second's")
+
+	d.settle(d.send(FileSelectedMsg{Path: p}))
+	d.settle(d.goTo(contentPaneModeDetails))
+	d.want(strings.Contains(d.screen(), "test.local"), "the password entered for the first file was not kept")
+}
+
+func TestContentViews_13_ACheckOfAnotherFileIsNotShownUnderTheSelectedOne(t *testing.T) {
+	a, b := testutil.MakeCertPair(t), testutil.MakeCertPair(t)
+	for name, start := range map[string]func(Model) (tea.Model, tea.Cmd){
+		"expiry": func(m Model) (tea.Model, tea.Cmd) { return m.processInputResult("expiry-days", "30") },
+		"verify": func(m Model) (tea.Model, tea.Cmd) { return m.processInputResult("verify", a.CertPath) },
+		"match": func(m Model) (tea.Model, tea.Cmd) {
+			m.input.context = map[string]string{"key": a.KeyPath}
+			return m.processInputResult("match-exec", "")
+		},
+	} {
+		d := newViewDriver(t, a.Dir, false)
+		d.settle(d.send(FileSelectedMsg{Path: a.CertPath}))
+		_, cmd := start(d.m)
+		result := runCmds(cmd)
+		d.settle(result)
+		if d.m.statusMsg == "" || d.m.contentPane.lastActionText == "" {
+			t.Fatalf("%s: the result of the selected file's check should show", name)
+		}
+
+		for _, next := range []string{b.CertPath, a.CertPath} { // another file, then a later selection of the first
+			d.settle(d.send(FileSelectedMsg{Path: next}))
+			status, action := d.m.statusMsg, d.m.contentPane.lastActionText
+			d.settle(result)
+			if d.m.statusMsg != status || d.m.contentPane.lastActionText != action {
+				t.Errorf("FAULT: %s of an earlier selection shown under %s: %q", name, next, d.m.statusMsg)
+			}
+		}
+	}
+}

@@ -14,6 +14,7 @@ type toolCheck struct {
 	Version  string `json:"version,omitempty"`
 	Found    bool   `json:"found"`
 	Features string `json:"features"`
+	Note     string `json:"note,omitempty"`
 }
 
 // lookPathFn is overridable in tests.
@@ -36,6 +37,9 @@ Reports the status and version of each optional dependency:
   openssl   — certificate inspection, conversion, PFX, DER, P7B
   fzf       — TUI fuzzy file picker
 
+Says when openssl is older than 3.5, or is LibreSSL, and so cannot handle
+post-quantum certificates and keys (ML-DSA, SLH-DSA, ML-KEM).
+
 Works on macOS, Linux, and Windows/WSL2.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -53,6 +57,9 @@ Works on macOS, Linux, and Windows/WSL2.`,
 			for _, c := range checks {
 				if c.Found {
 					success(fmt.Sprintf("%-12s %s", c.Name, c.Version))
+					if c.Note != "" {
+						warn(c.Note)
+					}
 				} else {
 					warn(fmt.Sprintf("%-12s not found — needed for %s", c.Name, c.Features))
 					allFound = false
@@ -73,10 +80,28 @@ Works on macOS, Linux, and Windows/WSL2.`,
 }
 
 func runToolChecks() []toolCheck {
+	openssl := checkTool("openssl", []string{"version"}, "certificate inspection, conversion, PFX, DER, P7B")
+	if openssl.Found && lacksPostQuantum(openssl.Version) {
+		openssl.Note = "This openssl cannot handle post-quantum certificates and keys (ML-DSA, SLH-DSA, ML-KEM): they need OpenSSL 3.5 or newer"
+	}
 	return []toolCheck{
-		checkTool("openssl", []string{"version"}, "certificate inspection, conversion, PFX, DER, P7B"),
+		openssl,
 		checkTool("fzf", []string{"--version"}, "TUI fuzzy file picker"),
 	}
+}
+
+// lacksPostQuantum reports whether version, the first line that openssl version
+// prints, names LibreSSL or an OpenSSL older than 3.5. It says nothing about a
+// version it cannot read.
+func lacksPostQuantum(version string) bool {
+	if strings.HasPrefix(version, "LibreSSL ") {
+		return true
+	}
+	var major, minor int
+	if _, err := fmt.Sscanf(version, "OpenSSL %d.%d", &major, &minor); err != nil {
+		return false
+	}
+	return major < 3 || major == 3 && minor < 5
 }
 
 func checkTool(name string, versionArgs []string, features string) toolCheck {

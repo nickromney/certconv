@@ -125,6 +125,9 @@ func describePEMPublicKeyBytes(data []byte) string {
 		rest = r
 		switch block.Type {
 		case "PUBLIC KEY":
+			if name := spkiName(block.Bytes); name != "" {
+				return name
+			}
 			pub, err := x509.ParsePKIXPublicKey(block.Bytes)
 			if err != nil {
 				continue
