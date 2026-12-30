@@ -56,6 +56,8 @@ Use these commands when the task explicitly asks for a new artifact:
 - Raw Base64 to binary: `certconv from-base64 file.b64 out.bin --json --plain`
 - Combine cert, key, and optional CA PEM: `certconv combine cert.pem key.pem out.pem --json --plain`
 
+A damaged certificate or key is an error that names the item and its line; `certconv` never goes on to the next one. `to-der`, `to-pfx` and `combine` say on stderr which extra certificates, keys or other blocks they left out.
+
 Choose a fresh output path or output directory before running conversions. `certconv` fails rather than overwriting an existing file.
 
 ## Handle Secrets Safely
@@ -79,7 +81,7 @@ Use machine-readable output when available.
 
 - `show --json` returns a summary object.
 - `verify --json`, `match --json`, and `expiry --json` use exit code `1` for a negative result without treating it as a transport failure.
-- `lint --json` returns findings; non-JSON lint exits `1` when issues exist.
+- `lint` exits `1` when issues exist, with or without `--json`.
 - `chain --json` returns ordered metadata; without `--json`, it writes reordered PEM to stdout.
 - Conversion commands with `--json` report output paths, not file contents.
 - `show-full` is raw text, not JSON.

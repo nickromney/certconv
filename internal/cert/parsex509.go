@@ -8,7 +8,6 @@ import (
 	"crypto/sha256"
 	"crypto/x509"
 	"fmt"
-	"os"
 	"strings"
 )
 
@@ -16,7 +15,7 @@ import (
 // parsed x509.Certificate. This is used for rich summary data without
 // calling openssl.
 func ParseCertFile(path string) (*x509.Certificate, error) {
-	data, err := os.ReadFile(path)
+	data, err := ReadInput(path)
 	if err != nil {
 		return nil, err
 	}

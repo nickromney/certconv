@@ -44,7 +44,7 @@ Pure Go — no external tools required.`,
 			}
 
 			for _, w := range result.Warnings {
-				warn(w)
+				notice(w)
 			}
 
 			printBlock(string(orderedPEM))

@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"fmt"
-	"os"
 	"strings"
 )
 
@@ -50,7 +49,7 @@ func ParseOpenSSHPublicKeyLine(line string) (*OpenSSHPublicKey, error) {
 }
 
 func ReadFirstNonEmptyLine(path string) (string, error) {
-	f, err := os.Open(path)
+	f, err := openInput(path)
 	if err != nil {
 		return "", err
 	}

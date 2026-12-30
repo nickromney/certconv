@@ -1,8 +1,10 @@
 package cert
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -11,15 +13,36 @@ import (
 // PFXCertsPEM extracts all certificates from a PFX (including chain when present)
 // as PEM bytes. The password may be empty.
 func (e *Engine) PFXCertsPEM(ctx context.Context, path string, password string) ([]byte, error) {
-	extra := []ExtraFile{{Data: []byte(password)}}
-	stdout, stderr, err := e.runPKCS12WithExtraFiles(ctx, extra,
-		"pkcs12", "-in", path, "-nokeys",
-		"-passin", fdArg(0),
-	)
+	in, err := forOpenSSL(path)
+	if err != nil {
+		return nil, fmt.Errorf("read pfx certificates: %w", err)
+	}
+	stdout, stderr, err := e.pfxCertsPEM(ctx, in, password)
 	if err != nil {
 		return nil, fmt.Errorf("read pfx certificates: %w", pfxReadError(err, stderr))
 	}
-	return stdout, nil
+	return ownCertFirst(stdout), nil
+}
+
+func (e *Engine) pfxCertsPEM(ctx context.Context, in certInput, password string) (stdout, stderr []byte, err error) {
+	files := append([]ExtraFile{{Data: []byte(password)}}, in.files...)
+	return e.runPKCS12WithExtraFiles(ctx, files, slices.Concat([]string{"pkcs12"}, in.args, []string{"-nokeys", "-passin", fdArg(0)})...)
+}
+
+var certEnd = []byte("-----END CERTIFICATE-----\n")
+
+// ownCertFirst puts the certificate that belongs to the PFX's private key ahead
+// of the CA certificates, which some tools, Windows among them, store before
+// it. openssl prints its localKeyID attribute above it.
+func ownCertFirst(printed []byte) []byte {
+	certs := bytes.SplitAfter(printed, certEnd)
+	for i, c := range certs {
+		attributes, _, isCert := bytes.Cut(c, []byte("-----BEGIN CERTIFICATE-----"))
+		if isCert && bytes.Contains(attributes, []byte("localKeyID")) {
+			return slices.Concat(c, bytes.Join(certs[:i], nil), bytes.Join(certs[i+1:], nil))
+		}
+	}
+	return printed
 }
 
 // Details returns the full text output of the certificate.
@@ -39,10 +62,8 @@ func (e *Engine) Details(ctx context.Context, path string, password string) (*Ce
 		return e.P7BDetails(ctx, path)
 	case FileTypePFX:
 		d.PFXCerts, d.RawText, err = e.pfxText(ctx, path, password)
-	case FileTypeDER:
-		d.RawText, err = e.opensslText(ctx, "x509", "-in", path, "-inform", "DER", "-text", "-noout")
-	case FileTypeCert, FileTypeCombined:
-		d.RawText, err = e.opensslText(ctx, "x509", "-in", path, "-text", "-noout")
+	case FileTypeDER, FileTypeCert, FileTypeCombined:
+		d.RawText, err = e.certText(ctx, path)
 	case FileTypePublicKey:
 		d.RawText, err = e.publicKeyText(ctx, path)
 	default:
@@ -51,9 +72,13 @@ func (e *Engine) Details(ctx context.Context, path string, password string) (*Ce
 	return d, err
 }
 
-// opensslText runs an openssl command and returns what it printed.
-func (e *Engine) opensslText(ctx context.Context, args ...string) (string, error) {
-	stdout, stderr, err := e.exec.Run(ctx, args...)
+// certText returns the first certificate at path as text.
+func (e *Engine) certText(ctx context.Context, path string) (string, error) {
+	in, err := firstCertInputAt(path)
+	if err != nil {
+		return "", err
+	}
+	stdout, stderr, err := e.x509(ctx, in, "-text", "-noout")
 	if err != nil {
 		return "", preferStderr(err, stderr)
 	}
@@ -85,7 +110,16 @@ func (e *Engine) publicKeyText(ctx context.Context, path string) (string, error)
 
 	// PEM public key: try to render using openssl.
 	if hasPublicKeyMarker(path) {
-		return e.opensslText(ctx, "pkey", "-pubin", "-in", path, "-text", "-noout")
+		it, err := firstItemIn(path, itemPublicKey)
+		if err != nil {
+			return "", err
+		}
+		in := onStdin(it)
+		stdout, stderr, err := e.exec.RunWithExtraFiles(ctx, in.files, slices.Concat([]string{"pkey", "-pubin"}, in.args, []string{"-text", "-noout"})...)
+		if err != nil {
+			return "", preferStderr(err, stderr)
+		}
+		return string(stdout), nil
 	}
 	return "", fmt.Errorf("unrecognised public key format")
 }
@@ -110,47 +144,47 @@ func openSSHKeyText(pk *OpenSSHPublicKey) string {
 	return b.String()
 }
 
-// notAfterLine finds openssl's "notAfter=Mon DD HH:MM:SS YYYY GMT" line.
-func notAfterLine(stdout []byte) (date string, ok bool) {
+// dateLine finds openssl's "notBefore=" or "notAfter=" line, which reads
+// "notAfter=Mon DD HH:MM:SS YYYY GMT".
+func dateLine(stdout []byte, name string) string {
 	for _, line := range strings.Split(string(stdout), "\n") {
-		if date, ok := strings.CutPrefix(strings.TrimSpace(line), "notAfter="); ok {
-			return strings.TrimSpace(date), true
+		if date, ok := strings.CutPrefix(strings.TrimSpace(line), name+"="); ok {
+			return strings.TrimSpace(date)
 		}
 	}
-	return "", false
+	return ""
 }
 
-// Expiry checks whether a certificate expires within the given number of days.
+// Expiry checks whether a certificate is valid now and stays so for the given
+// number of days.
 func (e *Engine) Expiry(ctx context.Context, path string, days int) (*ExpiryResult, error) {
-	ft, err := DetectType(path)
+	in, err := firstCertInputAt(path)
 	if err != nil {
-		return nil, fmt.Errorf("detect type: %w", err)
+		return nil, fmt.Errorf("read certificate expiry: %w", err)
 	}
-
-	result := &ExpiryResult{}
-
-	// One openssl run answers both questions: -enddate prints the date and
-	// -checkend sets the exit status. It exits non-zero both when the
-	// certificate expires inside the window and when it cannot be read; only
-	// the second prints no date.
-	args := []string{"x509", "-in", path}
-	if ft == FileTypeDER {
-		args = append(args, "-inform", "DER")
-	}
-	args = append(args, "-noout", "-enddate", "-checkend", strconv.Itoa(days*86400))
-
-	stdout, stderr, err := e.exec.Run(ctx, args...)
-	date, printed := notAfterLine(stdout)
-	if err != nil && !printed {
+	stdout, stderr, err := e.x509(ctx, in, "-noout", "-startdate", "-enddate")
+	if err != nil {
 		return nil, fmt.Errorf("read certificate expiry: %w", preferStderr(err, stderr))
 	}
-	result.ExpiryDate = date
-	result.Valid = err == nil
-
-	// An unparseable date leaves ExpiresAt zero and DaysLeft 0.
-	if t := parseOpenSSLDate(result.ExpiryDate); !t.IsZero() {
-		result.ExpiresAt = t.UTC()
-		result.DaysLeft = daysBetween(time.Now(), t)
+	result := &ExpiryResult{ExpiryDate: dateLine(stdout, "notAfter")}
+	notBefore, notAfter := parseOpenSSLDate(dateLine(stdout, "notBefore")), parseOpenSSLDate(result.ExpiryDate)
+	if notBefore.IsZero() || notAfter.IsZero() {
+		return nil, fmt.Errorf("read certificate expiry: openssl gave no dates that can be read")
 	}
+
+	now := time.Now()
+	result.NotYetValid = now.Before(notBefore)
+	result.Valid = !result.NotYetValid && lasts(notAfter, now, days)
+	result.ExpiresAt = notAfter.UTC()
+	result.DaysLeft = daysBetween(now, notAfter)
 	return result, nil
+}
+
+// lasts reports whether a certificate that ends at notAfter is still valid after
+// so many days. The dates are compared here because openssl's -checkend goes
+// wrong for a window that ends after the year 9999. Whole seconds count, as in
+// the certificate, and its last second is still valid.
+func lasts(notAfter, now time.Time, days int) bool {
+	left := notAfter.Unix() - now.Unix()
+	return left >= 0 && int64(days) <= left/(24*60*60)
 }

@@ -131,6 +131,20 @@ certificate in PEM or DER. What is in the file decides, not its extension: a DER
 certificate named `.crt` or `.cer` works, and so does a PEM one named `.der`.
 The conversions and `chain` take only the formats shown for them below.
 
+Where a command works on one certificate or key and a PEM file holds several, it
+takes the first. If that one is damaged, for example cut short, indented or with
+a broken `BEGIN` line, certconv stops and says which it is, on which line and
+what is wrong; it does not go on to the next. `chain`, `combine`, `to-pfx` and
+the CA file of `verify` use every certificate, so there each one has to be
+sound. Text around the blocks is ignored, and so are blocks in which every line
+starts with `#` and blocks of other tools, such as PGP or age. A DER file with
+more after its first certificate or key is refused where only one would be used.
+A block that has lost its `BEGIN` line, its first line and its `END` line cannot
+be told from text, so it is passed over like text.
+
+Any input file may also be a pipe, for example `--ca <(cat root.pem extra.pem)`
+or `/dev/stdin`.
+
 ### Convert
 
 ```bash
@@ -144,6 +158,20 @@ certconv combine cert.pem key.pem out.pem  # Combine cert + key
 certconv from-p7b bundle.p7b outdir/    # PKCS#7 to PEM files
 ```
 
+A private key written by `from-pfx`, `from-der --key` or `to-der --key` is not
+encrypted, even if it was before, and only you can read the file (mode 0600).
+`to-pfx` without a password option writes a PFX with an empty password. If you
+give a password option, the password cannot be empty, longer than 1,023 bytes or
+more than one line.
+
+`combine` copies every certificate in the certificate file, the key file and the
+`--ca` file in that order, all in PEM, and one private key: the first in the key
+file. It leaves out everything else, such as other keys, DH parameters and text,
+and says on stderr which files held other keys or blocks.
+
+DER holds one certificate or key. If the PEM file has more, `to-der` and `-d`
+convert the first and say on stderr that there were others.
+
 ### Verify and match
 
 ```bash
@@ -151,6 +179,10 @@ certconv verify cert.pem ca.pem     # Verify chain
 certconv match cert.pem key.pem     # Check cert/key match
 certconv expiry cert.pem --days 30  # Check expiry window
 ```
+
+`verify` trusts the certificates in the CA file you name and no others: not the
+ones installed on the computer. `expiry` also fails for a certificate that is
+not valid yet, and takes a `--days` of 0 or more.
 
 ### Lint
 
@@ -170,7 +202,8 @@ certconv chain bundle.pem           # Output ordered PEM (leaf to root)
 certconv chain bundle.pem --json    # Structured output with warnings
 ```
 
-Orders certificates by matching Authority Key Identifier to Subject Key Identifier, with Issuer/Subject DN fallback. Warns on broken chains.
+Orders certificates by matching Authority Key Identifier to Subject Key Identifier, with Issuer/Subject DN fallback. Warns on stderr
+about broken chains and about a certificate that the next one did not sign.
 
 ### Local CA discovery
 

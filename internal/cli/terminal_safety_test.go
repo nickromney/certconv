@@ -26,10 +26,13 @@ func (h hostileExec) Run(ctx context.Context, args ...string) ([]byte, []byte, e
 	return h.RunWithExtraFiles(ctx, nil, args...)
 }
 
-func (h hostileExec) RunWithExtraFiles(context.Context, []cert.ExtraFile, ...string) ([]byte, []byte, error) {
+func (h hostileExec) RunWithExtraFiles(_ context.Context, _ []cert.ExtraFile, args ...string) ([]byte, []byte, error) {
 	out := []byte("subject=CN=" + hostileText + "\nissuer=" + hostileText + "\nnotAfter=" + hostileText + "\n")
 	if h.fail {
-		return out, []byte("cannot read " + hostileText), errors.New("exit status 1")
+		return out, []byte("stdin: cannot read " + hostileText), errors.New("exit status 1")
+	}
+	if args[0] == "pkcs7" {
+		out = append(out, "-----BEGIN CERTIFICATE-----\nMAA=\n-----END CERTIFICATE-----\n"...)
 	}
 	return out, nil, nil
 }

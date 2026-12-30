@@ -17,7 +17,7 @@ func (p7bFakeExec) RunWithExtraFiles(_ context.Context, _ []ExtraFile, args ...s
 	}
 	switch args[0] {
 	case "pkcs7":
-		return []byte("-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n"), nil, nil
+		return []byte("-----BEGIN CERTIFICATE-----\nMAA=\n-----END CERTIFICATE-----\n"), nil, nil
 	case "x509":
 		// Check if it's a summary or details request.
 		for _, a := range args {

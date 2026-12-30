@@ -149,10 +149,10 @@ func TestUpdate_AutoKeyMatch_TriggersPFXPreview(t *testing.T) {
 	dir := t.TempDir()
 	certPath := filepath.Join(dir, "c.pem")
 	keyPath := filepath.Join(dir, "c.key")
-	if err := os.WriteFile(certPath, []byte("-----BEGIN CERTIFICATE-----\nAAA\n-----END CERTIFICATE-----\n"), 0o644); err != nil {
+	if err := os.WriteFile(certPath, []byte("-----BEGIN CERTIFICATE-----\nMAA=\n-----END CERTIFICATE-----\n"), 0o644); err != nil {
 		t.Fatalf("write cert: %v", err)
 	}
-	if err := os.WriteFile(keyPath, []byte("-----BEGIN PRIVATE KEY-----\nAAA\n-----END PRIVATE KEY-----\n"), 0o600); err != nil {
+	if err := os.WriteFile(keyPath, []byte("-----BEGIN PRIVATE KEY-----\nMAA=\n-----END PRIVATE KEY-----\n"), 0o600); err != nil {
 		t.Fatalf("write key: %v", err)
 	}
 

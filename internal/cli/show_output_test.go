@@ -81,7 +81,7 @@ func TestShow_OutputIsUnchanged(t *testing.T) {
 		{"der.crt", der, "der", "", "", certText, certJSON},
 		{"pem.der", certPEM, "cert", "", "", certText, certJSON},
 		{"cert.key", certPEM, "cert", "", "", certText, certJSON},
-		{"key.pem", []byte("-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n"), "key", "PKCS#8", "",
+		{"key.pem", []byte("-----BEGIN PRIVATE KEY-----\nMAA=\n-----END PRIVATE KEY-----\n"), "key", "PKCS#8", "",
 			"\n  File: PATH\n  Type: TYPE\n\n  Key Type: PKCS#8\n\n", otherJSON},
 		{"public.pem", pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: spki}), "public-key", "", "Ed25519",
 			"\n  File: PATH\n  Type: TYPE\n\n\n", otherJSON},

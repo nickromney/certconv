@@ -4,8 +4,6 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/asn1"
-	"encoding/pem"
-	"strings"
 )
 
 // algorithmNames gives the names of the key and signature algorithms that
@@ -95,26 +93,16 @@ func spkiName(der []byte) string {
 	return algorithmNames[alg.Algorithm.String()]
 }
 
-// pkcs8Name names the first private key in data from algorithmNames, or returns
-// "" when that key is encrypted or is not PKCS#8. A later key does not count:
-// openssl reads the first. Only the algorithm is read, not the key.
-func pkcs8Name(data []byte) string {
-	for block, rest := pem.Decode(data); block != nil; block, rest = pem.Decode(rest) {
-		if !strings.HasSuffix(block.Type, "PRIVATE KEY") {
-			continue
-		}
-		if block.Type != "PRIVATE KEY" {
-			return ""
-		}
-		var key struct {
-			Version    int
-			Algorithm  pkix.AlgorithmIdentifier
-			PrivateKey asn1.RawValue
-			Attributes asn1.RawValue `asn1:"optional,tag:0"`
-			PublicKey  asn1.RawValue `asn1:"optional,tag:1"`
-		}
-		_, _ = asn1.Unmarshal(block.Bytes, &key)
-		return algorithmNames[key.Algorithm.Algorithm.String()]
+// pkcs8Name names the unencrypted PKCS#8 key in der from algorithmNames, or
+// returns "". Only the algorithm is read, not the key.
+func pkcs8Name(der []byte) string {
+	var key struct {
+		Version    int
+		Algorithm  pkix.AlgorithmIdentifier
+		PrivateKey asn1.RawValue
+		Attributes asn1.RawValue `asn1:"optional,tag:0"`
+		PublicKey  asn1.RawValue `asn1:"optional,tag:1"`
 	}
-	return ""
+	_, _ = asn1.Unmarshal(der, &key)
+	return algorithmNames[key.Algorithm.Algorithm.String()]
 }

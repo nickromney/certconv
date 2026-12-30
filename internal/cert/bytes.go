@@ -3,6 +3,7 @@ package cert
 import (
 	"bufio"
 	"bytes"
+	"crypto"
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/rsa"
@@ -12,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -19,12 +21,18 @@ import (
 )
 
 // ParsePFXCertificates extracts the primary certificate and any additional
-// chain certificates from a DER-encoded PKCS#12/PFX container.
+// chain certificates from a DER-encoded PKCS#12/PFX container. The primary one
+// is the certificate of the private key, and comes first in the list. Some
+// tools, Windows among them, store the CA certificates before it.
 func ParsePFXCertificates(data []byte, password string) (*x509.Certificate, []*x509.Certificate, error) {
-	_, cert, caCerts, err := pkcs12.DecodeChain(data, password)
+	key, cert, caCerts, err := pkcs12.DecodeChain(data, password)
 	if err == nil {
 		certs := append([]*x509.Certificate{cert}, caCerts...)
-		return cert, certs, nil
+		if i := slices.IndexFunc(certs, func(c *x509.Certificate) bool { return isKeyOf(key, c) }); i != -1 {
+			own := certs[i]
+			certs = slices.Insert(slices.Delete(certs, i, i+1), 0, own)
+		}
+		return certs[0], certs, nil
 	}
 
 	trustCerts, trustErr := pkcs12.DecodeTrustStore(data, password)
@@ -33,6 +41,16 @@ func ParsePFXCertificates(data []byte, password string) (*x509.Certificate, []*x
 	}
 
 	return nil, nil, classifyPFXBytesError(err)
+}
+
+// isKeyOf reports whether key is the private key of c.
+func isKeyOf(key any, c *x509.Certificate) bool {
+	signer, ok := key.(crypto.Signer)
+	if !ok {
+		return false
+	}
+	pub, ok := signer.Public().(interface{ Equal(crypto.PublicKey) bool })
+	return ok && pub.Equal(c.PublicKey)
 }
 
 // CertToDERBytes converts a PEM or combined PEM certificate to DER bytes.
@@ -100,47 +118,24 @@ func isOpenSSHPublicKeyLine(line string, err error) bool {
 	return err == nil
 }
 
-// detectKeyTypeIn determines key type by scanning PEM headers.
-func detectKeyTypeIn(r io.Reader) KeyType {
-	sc := bufio.NewScanner(r)
-	for sc.Scan() {
-		line := sc.Text()
-		if strings.Contains(line, "RSA PRIVATE KEY") {
-			return KeyTypeRSA
-		}
-		if strings.Contains(line, "EC PRIVATE KEY") {
-			return KeyTypeEC
-		}
-	}
-	return KeyTypePKCS8
-}
-
+// describePEMPublicKeyBytes describes the first PEM public key in data, or
+// returns "".
 func describePEMPublicKeyBytes(data []byte) string {
-	rest := data
-	for {
-		block, r := pem.Decode(rest)
-		if block == nil {
-			return ""
-		}
-		rest = r
-		switch block.Type {
-		case "PUBLIC KEY":
-			if name := spkiName(block.Bytes); name != "" {
-				return name
-			}
-			pub, err := x509.ParsePKIXPublicKey(block.Bytes)
-			if err != nil {
-				continue
-			}
-			return describePublicKeyValue(pub)
-		case "RSA PUBLIC KEY":
-			pub, err := x509.ParsePKCS1PublicKey(block.Bytes)
-			if err != nil {
-				continue
-			}
-			return describePublicKeyValue(pub)
-		}
+	it, err := firstItem(pemItems(data), itemPublicKey)
+	if err != nil {
+		return ""
 	}
+	if name := spkiName(it.block.Bytes); name != "" && it.label == "PUBLIC KEY" {
+		return name
+	}
+	pub, err := x509.ParsePKIXPublicKey(it.block.Bytes)
+	if it.label == "RSA PUBLIC KEY" {
+		pub, err = x509.ParsePKCS1PublicKey(it.block.Bytes)
+	}
+	if err != nil {
+		return ""
+	}
+	return describePublicKeyValue(pub)
 }
 
 func describePublicKeyValue(pub any) string {

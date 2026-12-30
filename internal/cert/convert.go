@@ -1,12 +1,14 @@
 package cert
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -15,54 +17,156 @@ import (
 // keyPassword may be empty. We always provide an explicit -passin argument so
 // openssl does not try to prompt interactively in non-TTY contexts.
 func (e *Engine) ToPFX(ctx context.Context, certPath, keyPath, outputPath, password, caPath, keyPassword string) error {
-	if err := ValidatePEMCert(certPath); err != nil {
-		return err
-	}
-	if err := ValidatePEMKey(keyPath); err != nil {
+	in, err := readPair(certPath, keyPath, caPath)
+	if err != nil {
 		return err
 	}
 	if err := ensureNotExists(outputPath); err != nil {
 		return err
 	}
+	if err := checkExportPassword(password); err != nil {
+		return err
+	}
 
-	tmp, err := e.exportPFX(ctx, certPath, keyPath, outputPath, password, caPath, keyPassword)
+	pfx, err := e.exportPFX(ctx, in, password, keyPassword)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = os.Remove(tmp) }()
-	return commitTempFile(tmp, outputPath, 0o600)
+	return writeAtomically(outputPath, pfx, 0o600)
 }
 
+// maxPasswordBytes is the longest password openssl reads whole.
+const maxPasswordBytes = 1023
+
+// checkExportPassword refuses a password that openssl would cut short, since
+// the PFX would then be protected by less than the caller asked for. Opening a
+// file needs no such check: a password cut short does not open it.
+func checkExportPassword(password string) error {
+	if strings.ContainsAny(password, "\n\x00") {
+		return errors.New("the export password has more than one line: openssl would use only the first")
+	}
+	if len(password) > maxPasswordBytes {
+		return fmt.Errorf("the export password is longer than %d bytes: openssl would use only the start of it", maxPasswordBytes)
+	}
+	return nil
+}
+
+// Openssl prints whatever may hold a private key to stdout, and certconv writes
+// the file. If openssl wrote it, stopping certconv while openssl runs would
+// leave the key behind in a temp file.
+
 // exportPFX checks that the key belongs to the certificate and builds a PFX
-// from the two, with any CA certificates, in a new temp file beside dest. It
-// never writes to dest. The caller removes the returned file; on an error
-// there is none.
-func (e *Engine) exportPFX(ctx context.Context, certPath, keyPath, dest, password, caPath, keyPassword string) (string, error) {
-	m, err := e.MatchKeyToCert(ctx, certPath, keyPath, keyPassword)
+// from the two, with any CA certificates. It writes no file.
+func (e *Engine) exportPFX(ctx context.Context, in pair, password, keyPassword string) ([]byte, error) {
+	if err := e.checkMatch(ctx, in, keyPassword); err != nil {
+		return nil, err
+	}
+	// Every certificate in these files goes into the PFX.
+	certs, err := e.everyCert(ctx, in.cert)
 	if err != nil {
-		return "", fmt.Errorf("match check: %w", err)
+		return nil, err
+	}
+	if in.ca.path != "" {
+		cas, err := e.everyCert(ctx, in.ca)
+		if err != nil {
+			return nil, fmt.Errorf("CA file: %w", err)
+		}
+		certs = append(certs, cas...)
+	}
+	// With no -inkey and no -in, openssl reads both from standard input, the key
+	// first.
+	files := []ExtraFile{{Data: []byte(keyPassword)}, {Data: []byte(password)}, {Data: slices.Concat(in.keyItem.pem(), joinItems(certs)), Stdin: true}}
+	args := []string{"pkcs12", "-export", "-passin", fdArg(0), "-passout", fdArg(1)}
+
+	pfx, stderr, err := e.runPKCS12WithExtraFiles(ctx, files, args...)
+	if err != nil {
+		return nil, fmt.Errorf("create PFX: %w", pfxReadError(err, stderr))
+	}
+	if len(pfx) == 0 {
+		return nil, fmt.Errorf("create PFX: %w", ErrEmptyOutput)
+	}
+	// A safeguard, whatever the reason: none may be missing.
+	written, stderr, err := e.pfxCertsPEM(ctx, certInput{files: []ExtraFile{{Data: pfx, Stdin: true}}}, password)
+	if err != nil {
+		return nil, fmt.Errorf("check the new PFX: %w", pfxReadError(err, stderr))
+	}
+	return pfx, sameCount(written, len(certs))
+}
+
+// sameCount returns an error unless there are want certificates in pemData.
+func sameCount(pemData []byte, want int) error {
+	if got := countKinds(pemItems(pemData), itemCert); got != want {
+		return fmt.Errorf("the input has %d certificates and the output would have %d; nothing was written", want, got)
+	}
+	return nil
+}
+
+// pair is a certificate and a key to put together, with any CA certificates. Each
+// file is read once, so that what was checked is what goes into the output.
+type pair struct {
+	cert, key, ca input
+	keyItem       pemItem // the first private key in key
+}
+
+// readPair reads the files and checks that the first two hold a certificate and
+// a private key. caPath may be empty.
+func readPair(certPath, keyPath, caPath string) (in pair, err error) {
+	if in.cert, err = readInput(certPath); err != nil {
+		return in, err
+	}
+	if _, err = in.cert.first(itemCert); err != nil {
+		return in, err
+	}
+	if in.key, err = readInput(keyPath); err != nil {
+		return in, err
+	}
+	if in.keyItem, err = in.key.first(itemKey); err != nil {
+		return in, err
+	}
+	if caPath != "" {
+		if in.ca, err = readInput(caPath); err != nil {
+			return in, fmt.Errorf("CA file: %w", err)
+		}
+	}
+	return in, nil
+}
+
+func (e *Engine) checkMatch(ctx context.Context, in pair, keyPassword string) error {
+	m, err := e.match(ctx, in.cert, in.key, keyPassword)
+	if err != nil {
+		return fmt.Errorf("match check: %w", err)
 	}
 	if !m.Match {
-		return "", fmt.Errorf("private key does NOT match certificate")
+		return fmt.Errorf("private key does NOT match certificate")
 	}
+	return nil
+}
 
-	tmp, err := newTempPath(dest)
+// everyCert returns all the certificates in a PEM file. If any of them is not
+// sound it fails: openssl would leave that one out.
+func (e *Engine) everyCert(ctx context.Context, file input) ([]pemItem, error) {
+	if _, err := file.first(itemCert); err != nil {
+		return nil, err
+	}
+	return e.soundCerts(ctx, file.path, pemItems(file.data))
+}
+
+// soundCerts returns the certificates among items, the contents of path. One
+// that crypto/x509 rejects may still be good, so openssl is asked about it.
+func (e *Engine) soundCerts(ctx context.Context, path string, items []pemItem) ([]pemItem, error) {
+	certs, err := itemsOf(items, itemCert)
 	if err != nil {
-		return "", fmt.Errorf("create PFX temp file: %w", err)
+		return nil, fmt.Errorf("%s: %w", path, err)
 	}
-
-	args := []string{"pkcs12", "-export", "-out", tmp, "-inkey", keyPath, "-in", certPath, "-passin", fdArg(0)}
-	if caPath != "" {
-		args = append(args, "-certfile", caPath)
+	for i, it := range certs {
+		if der, _ := CertBlockDER(it.block); loadDER(der).Err == nil {
+			continue
+		}
+		if _, stderr, err := e.x509(ctx, onStdin(it), "-noout"); err != nil {
+			return nil, fmt.Errorf("%s: certificate %d (line %d) is damaged: %w", path, i+1, it.line, preferStderr(err, stderr))
+		}
 	}
-	args = append(args, "-passout", fdArg(1))
-	secrets := []ExtraFile{{Data: []byte(keyPassword)}, {Data: []byte(password)}}
-
-	if _, stderr, err := e.runPKCS12WithExtraFiles(ctx, secrets, args...); err != nil {
-		_ = os.Remove(tmp)
-		return "", fmt.Errorf("create PFX: %w", pfxReadError(err, stderr))
-	}
-	return tmp, nil
+	return certs, nil
 }
 
 // FromPFX extracts cert, key, and optionally CA certs from a PFX file.
@@ -71,14 +175,21 @@ func (e *Engine) FromPFX(ctx context.Context, inputPath, outputDir, password str
 	// password opens: openssl decrypts the whole file whatever it is asked to
 	// print. The certificate is taken from stdout so that nothing is created
 	// until the file is known to be good.
-	extra := []ExtraFile{{Data: []byte(password)}}
+	in, err := forOpenSSL(inputPath)
+	if err != nil {
+		return nil, fmt.Errorf("read PFX: %w", err)
+	}
+	extra := append([]ExtraFile{{Data: []byte(password)}}, in.files...)
 	pfx := &pfxReader{engine: e} // three runs over the same file
-	certPEM, stderr, err := pfx.run(ctx, extra,
-		"pkcs12", "-in", inputPath, "-clcerts", "-nokeys",
-		"-passin", fdArg(0),
-	)
+	run := func(flags ...string) (stdout, stderr []byte, err error) {
+		return pfx.run(ctx, extra, slices.Concat([]string{"pkcs12"}, in.args, flags, []string{"-passin", fdArg(0)})...)
+	}
+	certPEM, stderr, err := run("-clcerts", "-nokeys")
 	if err != nil {
 		return nil, extractionError(pfxReadError(err, stderr))
+	}
+	if len(bytes.TrimSpace(certPEM)) == 0 {
+		return nil, fmt.Errorf("no certificate in the PFX is marked as belonging to a private key: %w", ErrEmptyOutput)
 	}
 
 	// This directory will contain a private key. Prefer a restrictive default.
@@ -99,51 +210,26 @@ func (e *Engine) FromPFX(ctx context.Context, inputPath, outputDir, password str
 		return nil, err
 	}
 
-	passArgs := []string{"-passin", fdArg(0)}
-
-	// Stage the certificate read above.
-	tmpCert, err := newTempPath(result.CertFile)
+	keyPEM, _, err := run("-nocerts", "-nodes")
 	if err != nil {
-		return nil, fmt.Errorf("create temp cert file: %w", err)
-	}
-	defer func() { _ = os.Remove(tmpCert) }()
-	if err := fillTempFile(tmpCert, certPEM); err != nil {
-		return nil, fmt.Errorf("extract certificate: %w", err)
-	}
-	// Extract private key
-	tmpKey, err := newTempPath(result.KeyFile)
-	if err != nil {
-		return nil, fmt.Errorf("create temp key file: %w", err)
-	}
-	defer func() { _ = os.Remove(tmpKey) }()
-	keyArgs := append([]string{"pkcs12", "-in", inputPath, "-nocerts", "-nodes"}, passArgs...)
-	keyArgs = append(keyArgs, "-out", tmpKey)
-	if _, _, err := pfx.run(ctx, extra, keyArgs...); err != nil {
 		return nil, fmt.Errorf("extract private key: %w", err)
 	}
-	outputs := []stagedOutput{
-		{tmpCert, result.CertFile, 0o644},
-		{tmpKey, result.KeyFile, 0o600},
-	}
-
-	// Extract CA certs
-	caFile := filepath.Join(outputDir, base+"-ca.crt")
-	tmpCA, err := newTempPath(caFile)
+	// Not every PFX holds CA certificates. openssl then succeeds and prints
+	// none, so a failure is not that, and would lose them without a word.
+	caPEM, stderr, err := run("-cacerts", "-nokeys")
 	if err != nil {
-		return nil, fmt.Errorf("create temp CA file: %w", err)
-	}
-	defer func() { _ = os.Remove(tmpCA) }()
-	caArgs := append([]string{"pkcs12", "-in", inputPath, "-cacerts", "-nokeys"}, passArgs...)
-	caArgs = append(caArgs, "-out", tmpCA)
-	_, _, _ = pfx.run(ctx, extra, caArgs...) // CA certs are optional
-
-	// Publish the CA file only if openssl wrote a certificate into it.
-	if content, err := os.ReadFile(tmpCA); err == nil && strings.Contains(string(content), "BEGIN CERTIFICATE") {
-		outputs = append(outputs, stagedOutput{tmpCA, caFile, 0o644})
-		result.CAFile = caFile
+		return nil, fmt.Errorf("extract CA certificates: %w", preferStderr(err, stderr))
 	}
 
-	if err := commitStagedOutputs(outputs); err != nil {
+	files := []outputFile{
+		{result.CertFile, certPEM, 0o644},
+		{result.KeyFile, keyPEM, 0o600},
+	}
+	if bytes.Contains(caPEM, []byte("BEGIN CERTIFICATE")) {
+		result.CAFile = filepath.Join(outputDir, base+"-ca.crt")
+		files = append(files, outputFile{result.CAFile, caPEM, 0o644})
+	}
+	if err := writeTogether(files); err != nil {
 		return nil, err
 	}
 	return result, nil
@@ -172,38 +258,36 @@ func (e *Engine) ToDER(ctx context.Context, inputPath, outputPath string, isKey 
 		return err
 	}
 
-	tmp, err := newTempPath(outputPath)
-	if err != nil {
-		return fmt.Errorf("create temp output: %w", err)
-	}
-	defer func() { _ = os.Remove(tmp) }()
-
 	if isKey {
-		if err := ValidatePEMKey(inputPath); err != nil {
+		der, err := e.keyDER(ctx, inputPath, keyPassword)
+		if err != nil {
 			return err
 		}
-		// Use openssl pkey for broad key-type support (RSA/EC/PKCS8).
-		extra := []ExtraFile{{Data: []byte(keyPassword)}}
-		_, stderr, err := e.exec.RunWithExtraFiles(ctx, extra,
-			"pkey", "-in", inputPath, "-inform", "PEM",
-			"-passin", fdArg(0),
-			"-out", tmp, "-outform", "DER",
-		)
-		if err != nil {
-			return fmt.Errorf("convert key to DER: %w", preferStderr(err, stderr))
-		}
-		if err := commitTempFile(tmp, outputPath, 0o600); err != nil {
+		if err := writeAtomically(outputPath, der, 0o600); err != nil {
 			return err
 		}
 	} else {
-		if err := ValidatePEMCert(inputPath); err != nil {
+		tmp, err := newTempPath(outputPath)
+		if err != nil {
+			return fmt.Errorf("create temp output: %w", err)
+		}
+		defer func() { _ = os.Remove(tmp) }()
+		file, err := readInput(inputPath)
+		if err != nil {
+			return err
+		}
+		if _, err := file.first(itemCert); err != nil {
 			return err
 		}
 		// Fast path: convert in-process. crypto/x509 is stricter than openssl,
 		// so certificates it rejects fall back to "openssl x509" below; a
 		// missing openssl only matters for those exotic certificates.
-		if pgErr := convertCertFilePureGo(inputPath, tmp, CertToDERBytes); pgErr != nil {
-			_, stderr, err := e.exec.Run(ctx, append(certPEMToDERArgs(inputPath), "-out", tmp)...)
+		if pgErr := convertCertPureGo(file.data, tmp, CertToDERBytes); pgErr != nil {
+			in, err := firstCertInput(file)
+			if err != nil {
+				return err
+			}
+			_, stderr, err := e.x509(ctx, in, slices.Concat(certDERArgs, []string{"-out", tmp})...)
 			if err != nil {
 				return fmt.Errorf("convert cert to DER: %w", preferStderr(err, stderr))
 			}
@@ -213,6 +297,24 @@ func (e *Engine) ToDER(ctx context.Context, inputPath, outputPath string, isKey 
 		}
 	}
 	return nil
+}
+
+// keyDER returns the DER form of the private key in the PEM file at path. The
+// result is not encrypted, whatever the file is.
+func (e *Engine) keyDER(ctx context.Context, path, keyPassword string) ([]byte, error) {
+	file, err := readInput(path)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := file.first(itemKey); err != nil {
+		return nil, err
+	}
+	// Use openssl pkey for broad key-type support (RSA/EC/PKCS8).
+	der, stderr, err := e.pkey(ctx, file, keyPassword, "-outform", "DER")
+	if err != nil {
+		return nil, fmt.Errorf("convert key to DER: %w", preferStderr(err, stderr))
+	}
+	return der, nil
 }
 
 // FromDER converts a DER file to PEM format.
@@ -231,19 +333,24 @@ func (e *Engine) FromDER(ctx context.Context, inputPath, outputPath string, isKe
 	if err := ensureNotExists(outputPath); err != nil {
 		return err
 	}
-	tmp, err := newTempPath(outputPath)
+
+	file, err := readInput(inputPath)
 	if err != nil {
-		return fmt.Errorf("create temp output: %w", err)
+		return err
 	}
-	defer func() { _ = os.Remove(tmp) }()
+	if err := file.nothingAfterDER(); err != nil {
+		return err
+	}
+	in, err := forOpenSSL(inputPath)
+	if err != nil {
+		return err
+	}
 
 	if isKey {
 		// Use openssl pkey for broad key-type support (RSA/EC/PKCS8).
-		extra := []ExtraFile{{Data: []byte(keyPassword)}}
-		_, stderr, err := e.exec.RunWithExtraFiles(ctx, extra,
-			"pkey", "-in", inputPath, "-inform", "DER",
-			"-passin", fdArg(0),
-			"-out", tmp, "-outform", "PEM",
+		extra := append([]ExtraFile{{Data: []byte(keyPassword)}}, in.files...)
+		keyPEM, stderr, err := e.exec.RunWithExtraFiles(ctx, extra, slices.Concat(
+			[]string{"pkey"}, in.args, []string{"-inform", "DER", "-passin", fdArg(0), "-outform", "PEM"})...,
 		)
 		if err != nil {
 			return fmt.Errorf(
@@ -251,14 +358,19 @@ func (e *Engine) FromDER(ctx context.Context, inputPath, outputPath string, isKe
 				preferStderr(err, stderr),
 			)
 		}
-		if err := commitTempFile(tmp, outputPath, 0o600); err != nil {
+		if err := writeAtomically(outputPath, keyPEM, 0o600); err != nil {
 			return err
 		}
 	} else {
+		tmp, err := newTempPath(outputPath)
+		if err != nil {
+			return fmt.Errorf("create temp output: %w", err)
+		}
+		defer func() { _ = os.Remove(tmp) }()
 		// Fast path mirrors ToDER: in-process first, openssl for certificates
 		// crypto/x509 cannot parse.
-		if pgErr := convertCertFilePureGo(inputPath, tmp, CertFromDERBytes); pgErr != nil {
-			_, stderr, err := e.exec.Run(ctx, "x509", "-in", inputPath, "-inform", "DER", "-out", tmp, "-outform", "PEM")
+		if pgErr := convertCertPureGo(file.data, tmp, CertFromDERBytes); pgErr != nil {
+			_, stderr, err := e.x509(ctx, in, "-inform", "DER", "-out", tmp, "-outform", "PEM")
 			if err != nil {
 				return fmt.Errorf(
 					"convert DER to cert PEM: %w (try with --key if this is a private key)",
@@ -273,18 +385,48 @@ func (e *Engine) FromDER(ctx context.Context, inputPath, outputPath string, isKe
 	return nil
 }
 
-// convertCertFilePureGo reads inputPath, applies transform (PEM->DER or
-// DER->PEM), and writes the result to tmp for the caller to commit.
-func convertCertFilePureGo(inputPath, tmp string, transform func([]byte) ([]byte, error)) error {
-	data, err := os.ReadFile(inputPath)
-	if err != nil {
-		return err
-	}
+// convertCertPureGo applies transform (PEM->DER or DER->PEM) to data and writes
+// the result to tmp for the caller to commit.
+func convertCertPureGo(data []byte, tmp string, transform func([]byte) ([]byte, error)) error {
 	out, err := transform(data)
 	if err != nil {
 		return err
 	}
 	return fillTempFile(tmp, out)
+}
+
+// writeAtomically writes data to a temp file beside dest and publishes it as
+// dest when it is complete.
+func writeAtomically(dest string, data []byte, perm os.FileMode) error {
+	return writeTogether([]outputFile{{dest, data, perm}})
+}
+
+// outputFile is a file for writeTogether to create.
+type outputFile struct {
+	path string
+	data []byte
+	perm os.FileMode
+}
+
+// writeTogether creates all of files or, if any of them fails, none.
+func writeTogether(files []outputFile) error {
+	var staged []stagedOutput
+	defer func() {
+		for _, output := range staged {
+			_ = os.Remove(output.tmp)
+		}
+	}()
+	for _, file := range files {
+		tmp, err := newTempPath(file.path)
+		if err != nil {
+			return fmt.Errorf("create temp output: %w", err)
+		}
+		staged = append(staged, stagedOutput{tmp, file.path, file.perm})
+		if err := fillTempFile(tmp, file.data); err != nil {
+			return fmt.Errorf("write %s: %w", file.path, err)
+		}
+	}
+	return commitStagedOutputs(staged)
 }
 
 // fillTempFile writes data to a temp file its caller made with newTempPath.
@@ -294,7 +436,7 @@ func fillTempFile(tmp string, data []byte) error {
 
 // ToBase64 encodes a file to raw base64 (no line breaks).
 func (e *Engine) ToBase64(_ context.Context, inputPath, outputPath string) error {
-	data, err := os.ReadFile(inputPath)
+	data, err := ReadInput(inputPath)
 	if err != nil {
 		return fmt.Errorf("read input: %w", err)
 	}
@@ -309,24 +451,12 @@ func (e *Engine) ToBase64(_ context.Context, inputPath, outputPath string) error
 
 // FromBase64 decodes a base64-encoded file.
 func (e *Engine) FromBase64(_ context.Context, inputPath, outputPath string) error {
-	data, err := os.ReadFile(inputPath)
+	decoded, err := decodeBase64File(inputPath)
 	if err != nil {
-		return fmt.Errorf("read input: %w", err)
+		return err
 	}
-
-	content := strings.TrimSpace(string(data))
-
-	if strings.Contains(content, "-----BEGIN") {
-		return fmt.Errorf("file appears to be PEM format, not raw Base64 (PEM files are already text - no decoding needed)")
-	}
-
-	decoded, err := base64.StdEncoding.DecodeString(content)
-	if err != nil {
-		// Try RawStdEncoding (no padding)
-		decoded, err = base64.RawStdEncoding.DecodeString(content)
-		if err != nil {
-			return fmt.Errorf("base64 decoding failed: file may contain invalid Base64 characters")
-		}
+	if len(decoded) == 0 {
+		return fmt.Errorf("base64 decoding: %w", ErrEmptyOutput)
 	}
 
 	// Decoded output may be a private key, so default to restrictive perms.
@@ -336,49 +466,89 @@ func (e *Engine) FromBase64(_ context.Context, inputPath, outputPath string) err
 	return nil
 }
 
+func decodeBase64File(path string) ([]byte, error) {
+	data, err := ReadInput(path)
+	if err != nil {
+		return nil, fmt.Errorf("read input: %w", err)
+	}
+
+	content := strings.TrimSpace(string(data))
+
+	if strings.Contains(content, "-----BEGIN") {
+		return nil, fmt.Errorf("file appears to be PEM format, not raw Base64 (PEM files are already text - no decoding needed)")
+	}
+
+	decoded, err := base64.StdEncoding.DecodeString(content)
+	if err != nil {
+		// Try RawStdEncoding (no padding)
+		decoded, err = base64.RawStdEncoding.DecodeString(content)
+		if err != nil {
+			return nil, fmt.Errorf("base64 decoding failed: file may contain invalid Base64 characters")
+		}
+	}
+	return decoded, nil
+}
+
 // CombinePEM combines a cert, key, and optional CA into a single PEM file.
+//
+// Every certificate in the three files is copied, in order, and of the private
+// keys only the first in the key file. That is the one the caller chose and the
+// one compared with the certificate. Other blocks and text around the blocks are
+// not copied, since they can hold anything.
 //
 // keyPassword may be empty; it is used only for the match-check (to avoid openssl
 // prompting for encrypted keys in non-interactive contexts).
 func (e *Engine) CombinePEM(ctx context.Context, certPath, keyPath, outputPath, caPath, keyPassword string) error {
-	if err := ValidatePEMCert(certPath); err != nil {
+	in, err := readPair(certPath, keyPath, caPath)
+	if err != nil {
 		return err
 	}
-	if err := ValidatePEMKey(keyPath); err != nil {
+	if err := e.checkMatch(ctx, in, keyPassword); err != nil {
 		return err
 	}
 
-	m, err := e.MatchKeyToCert(ctx, certPath, keyPath, keyPassword)
+	combined, err := e.blocksToCombine(ctx, in.cert, 0)
 	if err != nil {
-		return fmt.Errorf("match check: %w", err)
+		return err
 	}
-	if !m.Match {
-		return fmt.Errorf("private key does NOT match certificate")
-	}
-
-	certData, err := os.ReadFile(certPath)
+	fromKeyFile, err := e.blocksToCombine(ctx, in.key, in.keyItem.line)
 	if err != nil {
-		return fmt.Errorf("read cert: %w", err)
+		return err
 	}
-	keyData, err := os.ReadFile(keyPath)
-	if err != nil {
-		return fmt.Errorf("read key: %w", err)
-	}
-
-	// Each part must end its last line, or the next BEGIN marker is unreadable.
-	combined := withTrailingNewline(certData)
-	combined = append(combined, keyData...)
-
+	combined = append(combined, fromKeyFile...)
 	if caPath != "" {
-		caData, err := os.ReadFile(caPath)
-		if err != nil {
-			return fmt.Errorf("read CA: %w", err)
+		if _, err := in.ca.first(itemCert); err != nil {
+			return fmt.Errorf("CA file: %w", err)
 		}
-		combined = append(withTrailingNewline(combined), caData...)
+		fromCAFile, err := e.blocksToCombine(ctx, in.ca, 0)
+		if err != nil {
+			return fmt.Errorf("CA file: %w", err)
+		}
+		combined = append(combined, fromCAFile...)
 	}
 
+	read := 0
+	for _, file := range []input{in.cert, in.key, in.ca} {
+		read += countKinds(pemItems(file.data), itemCert)
+	}
+	if err := sameCount(combined, read); err != nil {
+		return err
+	}
 	if err := writeFileExclusive(outputPath, combined, 0o600); err != nil {
 		return fmt.Errorf("write combined PEM: %w", err)
 	}
 	return nil
+}
+
+// blocksToCombine returns the certificates in a file as PEM, and the private key
+// that starts at keyLine. It leaves out everything else: a label does not prove
+// that there is no secret below it.
+func (e *Engine) blocksToCombine(ctx context.Context, file input, keyLine int) ([]byte, error) {
+	items := pemItems(file.data)
+	if _, err := e.soundCerts(ctx, file.path, items); err != nil {
+		return nil, err
+	}
+	return joinItems(slices.DeleteFunc(items, func(it pemItem) bool {
+		return it.kind != itemCert && (it.kind != itemKey || it.line != keyLine)
+	})), nil
 }

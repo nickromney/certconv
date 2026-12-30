@@ -25,7 +25,7 @@ func (showFakeExec) RunWithExtraFiles(_ context.Context, _ []cert.ExtraFile, arg
 	}
 	switch args[0] {
 	case "pkcs12":
-		return []byte("-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n"), nil, nil
+		return []byte("-----BEGIN CERTIFICATE-----\nMAA=\n-----END CERTIFICATE-----\n"), nil, nil
 	case "x509":
 		return []byte(
 			"subject=CN=test\n" +
@@ -72,9 +72,9 @@ func (v verifyFakeExec) RunWithExtraFiles(_ context.Context, _ []cert.ExtraFile,
 		return nil, nil, nil
 	}
 	if v.ok {
-		return []byte("x: OK\n"), nil, nil
+		return []byte("stdin: OK\n"), nil, nil
 	}
-	return []byte("x: FAIL\n"), []byte("unable to get local issuer certificate\n"), context.Canceled // any non-nil error
+	return []byte("x: FAIL\n"), []byte("stdin: unable to get local issuer certificate\n"), context.Canceled // any non-nil error
 }
 
 type expiryFakeExec struct {
@@ -92,13 +92,11 @@ func (e expiryFakeExec) RunWithExtraFiles(_ context.Context, _ []cert.ExtraFile,
 	if args[0] != "x509" {
 		return nil, nil, nil
 	}
-	// expiry asks for -enddate and -checkend N in one run: the date is
-	// printed either way and the exit status says whether it is in the window.
-	out := []byte("notAfter=Jan  1 00:00:00 2030 GMT\n")
-	if e.valid {
-		return out, nil, nil
+	end := "2099"
+	if !e.valid {
+		end = "2021"
 	}
-	return out, []byte("certificate has expired\n"), context.Canceled
+	return []byte("notBefore=Jan  1 00:00:00 2020 GMT\nnotAfter=Jan  1 00:00:00 " + end + " GMT\n"), nil, nil
 }
 
 type captureExtraExec struct {
@@ -122,7 +120,7 @@ func (c *captureExtraExec) RunWithExtraFiles(_ context.Context, extra []cert.Ext
 	})
 	switch args[0] {
 	case "pkcs12":
-		return []byte("-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n"), nil, nil
+		return []byte("-----BEGIN CERTIFICATE-----\nMAA=\n-----END CERTIFICATE-----\n"), nil, nil
 	case "x509":
 		return []byte(
 			"subject=CN=test\n" +
@@ -184,9 +182,8 @@ func (convertFakeExec) RunWithExtraFiles(_ context.Context, _ []cert.ExtraFile, 
 		), nil, nil
 
 	case "pkey":
-		if contains(args, "-out") {
-			writeOut(outArg("-out"), []byte{0x04, 0x05})
-			return nil, nil, nil
+		if contains(args, "-outform") {
+			return []byte{0x04, 0x05}, nil, nil
 		}
 		return []byte("-----BEGIN PUBLIC KEY-----\nAAA\n-----END PUBLIC KEY-----\n"), nil, nil
 
@@ -195,18 +192,13 @@ func (convertFakeExec) RunWithExtraFiles(_ context.Context, _ []cert.ExtraFile, 
 			return nil, nil, nil
 		}
 		if contains(args, "-nokeys") && !contains(args, "-out") {
-			return []byte("-----BEGIN CERTIFICATE-----\nAAA\n-----END CERTIFICATE-----\n"), nil, nil
+			return []byte("-----BEGIN CERTIFICATE-----\nMAA=\n-----END CERTIFICATE-----\n"), nil, nil
 		}
-		if contains(args, "-export") && contains(args, "-out") {
-			writeOut(outArg("-out"), []byte("PFX"))
-			return nil, nil, nil
+		if contains(args, "-export") {
+			return []byte("PFX"), nil, nil
 		}
-		if contains(args, "-out") {
-			// from-pfx extract outputs.
-			writeOut(outArg("-out"), []byte("-----BEGIN CERTIFICATE-----\nAAA\n-----END CERTIFICATE-----\n"))
-			return nil, nil, nil
-		}
-		return nil, nil, nil
+		// from-pfx extracts a private key.
+		return []byte("-----BEGIN PRIVATE KEY-----\nMAA=\n-----END PRIVATE KEY-----\n"), nil, nil
 
 	default:
 		return nil, nil, nil
@@ -271,10 +263,10 @@ func TestConversions_JSON_OutputParses(t *testing.T) {
 	b64Path := filepath.Join(dir, "c.b64")
 	pfxPath := filepath.Join(dir, "c.pfx")
 
-	if err := os.WriteFile(certPath, []byte("-----BEGIN CERTIFICATE-----\nAAA\n-----END CERTIFICATE-----\n"), 0o644); err != nil {
+	if err := os.WriteFile(certPath, []byte("-----BEGIN CERTIFICATE-----\nMAA=\n-----END CERTIFICATE-----\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(keyPath, []byte("-----BEGIN PRIVATE KEY-----\nAAA\n-----END PRIVATE KEY-----\n"), 0o600); err != nil {
+	if err := os.WriteFile(keyPath, []byte("-----BEGIN PRIVATE KEY-----\nMAA=\n-----END PRIVATE KEY-----\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(derPath, []byte{0x30, 0x82, 0x01, 0x00}, 0o644); err != nil { // looks like DER SEQUENCE
@@ -426,7 +418,7 @@ func TestRoot_QuickDER_FromPEM_WritesStdout(t *testing.T) {
 
 	dir := t.TempDir()
 	certPath := filepath.Join(dir, "cert.pem")
-	if err := os.WriteFile(certPath, []byte("-----BEGIN CERTIFICATE-----\nAAA\n-----END CERTIFICATE-----\n"), 0o644); err != nil {
+	if err := os.WriteFile(certPath, []byte("-----BEGIN CERTIFICATE-----\nMAA=\n-----END CERTIFICATE-----\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -704,7 +696,7 @@ func TestShow_PasswordFile_LoadsAndPassesSecret(t *testing.T) {
 
 	foundSecret := false
 	for _, call := range exec.calls {
-		if len(call.extra) > 0 {
+		if len(call.extra) > 0 && !call.extra[0].Stdin {
 			if string(call.extra[0].Data) != "sekret" {
 				t.Fatalf("expected secret %q, got %q", "sekret", string(call.extra[0].Data))
 			}
@@ -851,10 +843,10 @@ func TestMatch_JSON_ExitCodeAndOutput(t *testing.T) {
 
 	certPath := t.TempDir() + "/c.pem"
 	keyPath := t.TempDir() + "/k.key"
-	if err := os.WriteFile(certPath, []byte("-----BEGIN CERTIFICATE-----\nAAA\n-----END CERTIFICATE-----\n"), 0o644); err != nil {
+	if err := os.WriteFile(certPath, []byte("-----BEGIN CERTIFICATE-----\nMAA=\n-----END CERTIFICATE-----\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(keyPath, []byte("-----BEGIN PRIVATE KEY-----\nAAA\n-----END PRIVATE KEY-----\n"), 0o600); err != nil {
+	if err := os.WriteFile(keyPath, []byte("-----BEGIN PRIVATE KEY-----\nMAA=\n-----END PRIVATE KEY-----\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -878,10 +870,10 @@ func TestVerify_JSON_ExitCodeAndOutput(t *testing.T) {
 
 	certPath := t.TempDir() + "/c.pem"
 	caPath := t.TempDir() + "/ca.pem"
-	if err := os.WriteFile(certPath, []byte("x"), 0o644); err != nil {
+	if err := os.WriteFile(certPath, []byte("-----BEGIN CERTIFICATE-----\nMAA=\n-----END CERTIFICATE-----\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(caPath, []byte("y"), 0o644); err != nil {
+	if err := os.WriteFile(caPath, []byte("-----BEGIN CERTIFICATE-----\nMAA=\n-----END CERTIFICATE-----\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -930,7 +922,7 @@ func TestExpiry_JSON_ExitCodeAndOutput(t *testing.T) {
 	isTerminalFn = func(_ *os.File) bool { return false }
 
 	certPath := t.TempDir() + "/c.pem"
-	if err := os.WriteFile(certPath, []byte("-----BEGIN CERTIFICATE-----\nAAA\n-----END CERTIFICATE-----\n"), 0o644); err != nil {
+	if err := os.WriteFile(certPath, []byte("-----BEGIN CERTIFICATE-----\nMAA=\n-----END CERTIFICATE-----\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -980,10 +972,10 @@ func TestVerify_PlainOutput_DisablesANSIAndUnicode(t *testing.T) {
 
 	certPath := t.TempDir() + "/c.pem"
 	caPath := t.TempDir() + "/ca.pem"
-	if err := os.WriteFile(certPath, []byte("x"), 0o644); err != nil {
+	if err := os.WriteFile(certPath, []byte("-----BEGIN CERTIFICATE-----\nMAA=\n-----END CERTIFICATE-----\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(caPath, []byte("y"), 0o644); err != nil {
+	if err := os.WriteFile(caPath, []byte("-----BEGIN CERTIFICATE-----\nMAA=\n-----END CERTIFICATE-----\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1104,10 +1096,10 @@ func TestVerify_Path0Stdin_ResolvesFirstPath(t *testing.T) {
 
 	certPath := t.TempDir() + "/c.pem"
 	caPath := t.TempDir() + "/ca.pem"
-	if err := os.WriteFile(certPath, []byte("x"), 0o644); err != nil {
+	if err := os.WriteFile(certPath, []byte("-----BEGIN CERTIFICATE-----\nMAA=\n-----END CERTIFICATE-----\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(caPath, []byte("y"), 0o644); err != nil {
+	if err := os.WriteFile(caPath, []byte("-----BEGIN CERTIFICATE-----\nMAA=\n-----END CERTIFICATE-----\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1154,10 +1146,10 @@ func TestNoColor_EnvVarAndTermDumb_DisableANSI(t *testing.T) {
 
 	certPath := t.TempDir() + "/c.pem"
 	caPath := t.TempDir() + "/ca.pem"
-	if err := os.WriteFile(certPath, []byte("x"), 0o644); err != nil {
+	if err := os.WriteFile(certPath, []byte("-----BEGIN CERTIFICATE-----\nMAA=\n-----END CERTIFICATE-----\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(caPath, []byte("y"), 0o644); err != nil {
+	if err := os.WriteFile(caPath, []byte("-----BEGIN CERTIFICATE-----\nMAA=\n-----END CERTIFICATE-----\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -24,11 +25,15 @@ func (e *Engine) RSAModulus(ctx context.Context, path string) (string, error) {
 		return "", fmt.Errorf("detect type: %w", err)
 	}
 
-	args, err := modulusArgs(ft, path)
+	command, kind, err := modulusCommand(ft, path)
 	if err != nil {
 		return "", err
 	}
-	stdout, stderr, err := e.exec.Run(ctx, args...)
+	in, err := inputOfKind(path, kind)
+	if err != nil {
+		return "", err
+	}
+	stdout, stderr, err := e.exec.RunWithExtraFiles(ctx, in.files, slices.Concat(command, in.args, []string{"-noout", "-modulus"})...)
 	if err != nil {
 		return "", modulusError(err, stderr)
 	}
@@ -43,24 +48,41 @@ func (e *Engine) RSAModulus(ctx context.Context, path string) (string, error) {
 	return mod, nil
 }
 
-// modulusArgs is the openssl command that prints the modulus of a file of type ft.
-func modulusArgs(ft FileType, path string) ([]string, error) {
+// modulusCommand is the openssl command that reads the modulus of a file of type
+// ft, and the kind of item it reads.
+func modulusCommand(ft FileType, path string) ([]string, itemKind, error) {
 	switch ft {
-	case FileTypeCert, FileTypeCombined:
-		return []string{"x509", "-in", path, "-noout", "-modulus"}, nil
-	case FileTypeDER:
-		return []string{"x509", "-in", path, "-inform", "DER", "-noout", "-modulus"}, nil
+	case FileTypeCert, FileTypeCombined, FileTypeDER:
+		return []string{"x509"}, itemCert, nil
 	case FileTypeKey:
-		return []string{"rsa", "-in", path, "-noout", "-modulus"}, nil
+		return []string{"rsa"}, itemKey, nil
 	case FileTypePublicKey:
 		// Only support PEM public keys here. OpenSSH keys don't have an RSA modulus in this form.
 		if !hasPublicKeyMarker(path) {
-			return nil, ErrNotRSA
+			return nil, 0, ErrNotRSA
 		}
-		return []string{"rsa", "-pubin", "-in", path, "-noout", "-modulus"}, nil
+		return []string{"rsa", "-pubin"}, itemPublicKey, nil
 	default:
-		return nil, fmt.Errorf("unsupported file type: %s", ft)
+		return nil, 0, fmt.Errorf("unsupported file type: %s", ft)
 	}
+}
+
+func inputOfKind(path string, kind itemKind) (certInput, error) {
+	if kind == itemCert {
+		return firstCertInputAt(path)
+	}
+	in, err := readInput(path)
+	if err != nil {
+		return certInput{}, err
+	}
+	if kind == itemKey {
+		return keyInput(in, "")
+	}
+	it, err := in.first(kind)
+	if err != nil {
+		return certInput{}, err
+	}
+	return onStdin(it), nil
 }
 
 // modulusError maps a failed openssl modulus command onto the error to return.

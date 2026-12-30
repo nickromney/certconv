@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -163,7 +164,7 @@ func TestOpenSSLDERFallbackDropsTrustSettings(t *testing.T) {
 
 	for name, in := range map[string]string{"trusted": trusted, "plain": plain} {
 		out := filepath.Join(dir, name+".der")
-		args := append(certPEMToDERArgs(in), "-out", out)
+		args := slices.Concat([]string{"x509", "-in", in}, certDERArgs, []string{"-out", out})
 		if msg, err := exec.CommandContext(ctx, openssl, args...).CombinedOutput(); err != nil {
 			t.Fatalf("%s: openssl %v: %v: %s", name, args, err, msg)
 		}
@@ -179,7 +180,7 @@ func TestOpenSSLDERFallbackDropsTrustSettings(t *testing.T) {
 
 func TestABadCertificateIsReportedInPlace(t *testing.T) {
 	good := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: makeCert(t, nil).Raw})
-	bad := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: []byte("not a certificate")})
+	bad := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: []byte{0x30, 0x03, 2, 1, 1}})
 	key := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: []byte("ignored")})
 	data := append(append(append([]byte{}, good...), key...), bad...)
 
@@ -190,7 +191,7 @@ func TestABadCertificateIsReportedInPlace(t *testing.T) {
 	if certs[0].Err != nil || certs[0].Cert == nil {
 		t.Fatalf("the good certificate: %+v", certs[0])
 	}
-	if certs[1].Err == nil || certs[1].Cert != nil || string(certs[1].DER) != "not a certificate" {
+	if certs[1].Err == nil || certs[1].Cert != nil || !bytes.Equal(certs[1].DER, []byte{0x30, 0x03, 2, 1, 1}) {
 		t.Fatalf("the bad certificate should keep its bytes and its error: %+v", certs[1])
 	}
 
@@ -200,6 +201,14 @@ func TestABadCertificateIsReportedInPlace(t *testing.T) {
 	}
 	if c, err := ParseCertBytes(data); err != nil || !bytes.Equal(c.Raw, certs[0].DER) {
 		t.Fatalf("ParseCertBytes should return the first certificate: %v", err)
+	}
+}
+
+func TestCertificatesAfterADamagedOneAreStillListed(t *testing.T) {
+	good := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: makeCert(t, nil).Raw})
+	certs := PEMCerts(append(damaged(good), good...))
+	if len(certs) != 2 || certs[0].Err == nil || certs[1].Err != nil {
+		t.Errorf("got %+v", certs)
 	}
 }
 

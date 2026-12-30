@@ -4,8 +4,8 @@ import (
 	"bytes"
 	"crypto/x509"
 	"encoding/pem"
+	"errors"
 	"fmt"
-	"os"
 )
 
 // ChainEntry describes a single certificate in an ordered chain.
@@ -25,7 +25,7 @@ type ChainResult struct {
 // OrderChain reads a PEM bundle and returns the certificates ordered from
 // leaf → intermediate(s) → root, along with the re-encoded ordered PEM.
 func OrderChain(path string) (*ChainResult, []byte, error) {
-	data, err := os.ReadFile(path)
+	data, err := ReadInput(path)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -50,7 +50,7 @@ func OrderChainFromPEM(data []byte) (*ChainResult, []byte, error) {
 	ordered, warnings := orderCerts(certs)
 
 	result := &ChainResult{
-		Warnings: warnings,
+		Warnings: append(warnings, unsignedLinks(certs, ordered)...),
 	}
 	var pemBuf bytes.Buffer
 	for _, idx := range ordered {
@@ -67,6 +67,26 @@ func OrderChainFromPEM(data []byte) (*ChainResult, []byte, error) {
 	}
 
 	return result, pemBuf.Bytes(), nil
+}
+
+// unsignedLinks warns about each certificate that names the next one as its
+// issuer but was not signed by it. Names and key identifiers decide the order,
+// and they also fit a CA that was made again with the same name and a new key.
+func unsignedLinks(certs []*x509.Certificate, ordered []int) []string {
+	var warnings []string
+	for i := 1; i < len(ordered); i++ {
+		c, issuer := certs[ordered[i-1]], certs[ordered[i]]
+		if !bytes.Equal(c.RawIssuer, issuer.RawSubject) {
+			continue
+		}
+		err := issuer.CheckSignature(c.SignatureAlgorithm, c.RawTBSCertificate, c.Signature)
+		var insecure x509.InsecureAlgorithmError
+		if err == nil || errors.Is(err, x509.ErrUnsupportedAlgorithm) || errors.As(err, &insecure) {
+			continue // signed by it, or Go cannot tell
+		}
+		warnings = append(warnings, fmt.Sprintf("%s was not signed by the certificate for %s in this bundle (broken chain)", c.Subject, issuer.Subject))
+	}
+	return warnings
 }
 
 // orderCerts returns indices into certs in leaf→intermediate→root order.

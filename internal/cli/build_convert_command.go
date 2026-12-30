@@ -32,6 +32,11 @@ func buildToPFXCommand(engine *cert.Engine, pathInput *pathInputOptions) *cobra.
 			if err := keyPassword.load(cmd); err != nil {
 				return err
 			}
+			// An unset variable or an empty file, most likely. The PFX would hold
+			// the key with nothing to protect it.
+			if password.given(cmd) && password.value == "" {
+				return &ExitError{Code: 2, Msg: "the export password is empty (leave out the --password options to create a PFX with an empty password)"}
+			}
 			password.warnIfInline()
 			keyPassword.warnIfInline()
 
@@ -55,10 +60,11 @@ func buildToPFXCommand(engine *cert.Engine, pathInput *pathInputOptions) *cobra.
 			if err := engine.ToPFX(context.Background(), certPath, keyPath, output, password.value, caPath, keyPassword.value); err != nil {
 				return err
 			}
+			noticeLeftOut(keyPath, true)
 			return reportCreated(cmd, jsonOut, output)
 		},
 	}
-	password.register(cmd, "p", "Export password", "export password")
+	password.register(cmd, "p", "Export password (without any password option: an empty password)", "export password")
 	keyPassword.register(cmd, "", "Private key password (for encrypted keys)", "private key password")
 	cmd.Flags().StringVarP(&ca, "ca", "a", "", "CA bundle file")
 	cmd.Flags().BoolVar(&jsonOut, "json", false, "Output JSON")
@@ -155,6 +161,7 @@ func buildDERConversion(
 			if err := convert(context.Background(), input, output, isKey, keyPassword.value); err != nil {
 				return err
 			}
+			noticeLeftOut(input, isKey)
 			return reportCreated(cmd, jsonOut, output)
 		},
 	}
@@ -247,6 +254,7 @@ func buildCombineCommand(engine *cert.Engine, pathInput *pathInputOptions) *cobr
 			if err := engine.CombinePEM(context.Background(), certPath, keyPath, output, caPath, keyPassword.value); err != nil {
 				return err
 			}
+			noticeNotCopied(certPath, keyPath, caPath)
 			return reportCreated(cmd, jsonOut, output)
 		},
 	}

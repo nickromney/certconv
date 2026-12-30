@@ -1,6 +1,8 @@
 package cert
 
 import (
+	"context"
+	"crypto/x509"
 	"testing"
 	"time"
 )
@@ -44,5 +46,21 @@ func TestCertSummaryValidity(t *testing.T) {
 	before, after := (&CertSummary{NotAfter: "garbage"}).Validity(now)
 	if before != (ValidityNote{}) || after != (ValidityNote{}) {
 		t.Errorf("unknown dates: got %+v, %+v, want none", before, after)
+	}
+}
+
+func TestExpiry_NotYetValid(t *testing.T) {
+	dir := t.TempDir()
+	c := issue(t, "later", nil, issueOptions{tweak: func(c *x509.Certificate) {
+		c.NotBefore = time.Now().Add(48 * time.Hour)
+		c.NotAfter = time.Now().Add(100 * 24 * time.Hour)
+	}})
+	now := issue(t, "now", nil, issueOptions{})
+	eng := NewDefaultEngine()
+	if r, err := eng.Expiry(context.Background(), write(t, dir, "later.pem", c.certPEM()), 30); err != nil || r.Valid || !r.NotYetValid {
+		t.Errorf("starts in two days: got %+v, %v", r, err)
+	}
+	if r, err := eng.Expiry(context.Background(), write(t, dir, "now.pem", now.certPEM()), 0); err != nil || !r.Valid || r.NotYetValid {
+		t.Errorf("valid now: got %+v, %v", r, err)
 	}
 }

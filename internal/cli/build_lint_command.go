@@ -44,7 +44,10 @@ Pure Go — no external tools required.`,
 			}
 
 			if jsonOut {
-				return writeJSONIndent(cmd, result)
+				if err := writeJSONIndent(cmd, result); err != nil || result.Clean {
+					return err
+				}
+				return &ExitError{Code: 1, Silent: true}
 			}
 
 			if result.Clean {

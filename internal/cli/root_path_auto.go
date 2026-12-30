@@ -20,12 +20,12 @@ type discoverableEntry struct {
 }
 
 func runAutoPathAction(cmd *cobra.Command, engine *cert.Engine, path string) error {
-	info, err := os.Stat(path)
+	isDir, err := cert.StatInput(path)
 	if err != nil {
 		return fmt.Errorf("inspect path %q: %w", path, err)
 	}
 
-	if info.IsDir() {
+	if isDir {
 		return printDirectoryDiscoverability(path)
 	}
 

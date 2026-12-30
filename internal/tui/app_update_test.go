@@ -27,8 +27,7 @@ func (tuiFakeExec) RunWithExtraFiles(ctx context.Context, _ []cert.ExtraFile, ar
 	switch args[0] {
 	case "verify":
 		// openssl verify prints "<certpath>: OK" on success.
-		certPath := args[len(args)-1]
-		return []byte(certPath + ": OK\n"), nil, nil
+		return []byte("stdin: OK\n"), nil, nil
 
 	case "x509":
 		// Minimal output for summary and details calls.
@@ -61,12 +60,11 @@ func (tuiFakeExec) RunWithExtraFiles(ctx context.Context, _ []cert.ExtraFile, ar
 		return []byte("-----BEGIN PUBLIC KEY-----\nAAA\n-----END PUBLIC KEY-----\n"), nil, nil
 
 	case "pkcs12":
-		// Used by PFX preview generation. We simulate success by writing the output file.
-		out := argValue(args, "-out")
-		if out != "" {
-			_ = os.WriteFile(out, []byte("PFXBYTES"), 0o600)
+		if hasArg(args, "-nokeys") { // the count of what the PFX holds
+			return []byte("-----BEGIN CERTIFICATE-----\nMAA=\n-----END CERTIFICATE-----\n"), nil, nil
 		}
-		return nil, nil, nil
+		// Used by PFX preview generation.
+		return []byte("PFXBYTES"), nil, nil
 	}
 
 	return nil, []byte("unexpected subcommand: " + args[0]), fmt.Errorf("unexpected subcommand: %s", args[0])
@@ -215,10 +213,10 @@ func TestUpdate_InputMode_EditingAndEnter_ExecutesVerify(t *testing.T) {
 	dir := t.TempDir()
 	certPath := filepath.Join(dir, "c.pem")
 	caPath := filepath.Join(dir, "ca.pem")
-	if err := os.WriteFile(certPath, []byte("-----BEGIN CERTIFICATE-----\nAAA\n-----END CERTIFICATE-----\n"), 0o644); err != nil {
+	if err := os.WriteFile(certPath, []byte("-----BEGIN CERTIFICATE-----\nMAA=\n-----END CERTIFICATE-----\n"), 0o644); err != nil {
 		t.Fatalf("write cert: %v", err)
 	}
-	if err := os.WriteFile(caPath, []byte("-----BEGIN CERTIFICATE-----\nBBB\n-----END CERTIFICATE-----\n"), 0o644); err != nil {
+	if err := os.WriteFile(caPath, []byte("-----BEGIN CERTIFICATE-----\nMAA=\n-----END CERTIFICATE-----\n"), 0o644); err != nil {
 		t.Fatalf("write ca: %v", err)
 	}
 
