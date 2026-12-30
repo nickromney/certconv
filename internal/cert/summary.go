@@ -7,7 +7,6 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 )
 
@@ -18,7 +17,7 @@ import (
 // certificate or PFX that Go cannot read. An error from openssl comes with a
 // summary holding the file type, where that is known.
 func (e *Engine) Summary(ctx context.Context, path string, password string) (*CertSummary, error) {
-	data, err := os.ReadFile(path)
+	data, err := ReadInput(path)
 	if err != nil {
 		return e.summaryFromOpenSSL(ctx, path, password)
 	}
@@ -66,9 +65,9 @@ func summaryInProcess(path string, data []byte, password string) (*CertSummary, 
 		describeCertificate(s, c)
 
 	case FileTypeKey:
-		s.KeyType = detectKeyTypeIn(bytes.NewReader(data))
-		if name := pkcs8Name(data); name != "" {
-			s.KeyType = KeyType(name)
+		var err error
+		if s.KeyType, err = firstKeyType(data); err != nil {
+			return nil, err
 		}
 
 	case FileTypePublicKey:
@@ -101,7 +100,6 @@ func (e *Engine) summaryFromOpenSSL(ctx context.Context, path string, password s
 		return nil, fmt.Errorf("detect type: %w", err)
 	}
 	s := &CertSummary{File: path, FileType: ft}
-
 	switch ft {
 	case FileTypeP7B:
 		return e.P7BSummary(ctx, path)
@@ -113,20 +111,25 @@ func (e *Engine) summaryFromOpenSSL(ctx context.Context, path string, password s
 		}
 		return s, e.describePEM(ctx, s, pemOut)
 
-	case FileTypeDER:
-		if err := e.describeFile(ctx, s, path, "-inform", "DER"); err != nil {
-			return s, fmt.Errorf("read der cert: %w", err)
+	case FileTypeDER, FileTypeCert, FileTypeCombined:
+		in, err := firstCertInputAt(path)
+		if err == nil {
+			err = e.describeInput(ctx, s, in)
 		}
-
-	case FileTypeCert, FileTypeCombined:
-		if err := e.describeFile(ctx, s, path); err != nil {
-			return s, fmt.Errorf("read pem cert: %w", err)
+		if err != nil {
+			return s, fmt.Errorf("read %s cert: %w", map[bool]string{true: "der", false: "pem"}[ft == FileTypeDER], err)
 		}
 
 	// These two are for a .key file holding a certificate that crypto/x509
 	// rejects. DetectType goes by the name, and openssl is not needed.
 	case FileTypeKey:
-		s.KeyType = detectKeyType(path)
+		data, err := ReadInput(path)
+		if err != nil {
+			return s, err
+		}
+		if s.KeyType, err = firstKeyType(data); err != nil {
+			return s, fmt.Errorf("%s: %w", path, err)
+		}
 
 	case FileTypePublicKey:
 		if hasPublicKeyMarker(path) {
@@ -138,9 +141,11 @@ func (e *Engine) summaryFromOpenSSL(ctx context.Context, path string, password s
 
 // describePEM fills in s from the first certificate in pemData.
 func (e *Engine) describePEM(ctx context.Context, s *CertSummary, pemData []byte) error {
-	if _, err := viaPEMFile(pemData, func(path string) ([]byte, error) {
-		return nil, e.describeFile(ctx, s, path)
-	}); err != nil {
+	it, err := firstItem(pemItems(pemData), itemCert)
+	if err != nil {
+		return fmt.Errorf("read certificate: %w", err)
+	}
+	if err := e.describeInput(ctx, s, onStdin(it)); err != nil {
 		return err
 	}
 	if c, err := ParseCertBytes(pemData); err == nil {
@@ -149,11 +154,9 @@ func (e *Engine) describePEM(ctx context.Context, s *CertSummary, pemData []byte
 	return nil
 }
 
-// describeFile fills in s from what openssl x509 prints about the certificate
-// at path.
-func (e *Engine) describeFile(ctx context.Context, s *CertSummary, path string, inform ...string) error {
-	args := append([]string{"x509", "-in", path}, inform...)
-	stdout, stderr, err := e.exec.Run(ctx, append(args, "-noout", "-subject", "-issuer", "-dates", "-serial")...)
+// describeInput fills in s from what openssl x509 prints about a certificate.
+func (e *Engine) describeInput(ctx context.Context, s *CertSummary, in certInput) error {
+	stdout, stderr, err := e.x509(ctx, in, "-noout", "-subject", "-issuer", "-dates", "-serial")
 	if err != nil {
 		return preferStderr(err, stderr)
 	}
@@ -178,12 +181,26 @@ func (e *Engine) describeFile(ctx context.Context, s *CertSummary, path string, 
 	return nil
 }
 
-// detectKeyType determines key type by scanning PEM headers.
-func detectKeyType(path string) KeyType {
-	f, err := os.Open(path)
-	if err != nil {
-		return KeyTypePKCS8
+// firstKeyType names the first private key in data, which is the one that is
+// converted. A file without one that certconv can read is a PKCS#8 key by its
+// name alone.
+func firstKeyType(data []byte) (KeyType, error) {
+	it, err := firstItem(pemItems(data), itemKey)
+	if errors.Is(err, errNoItem) {
+		return KeyTypePKCS8, nil
 	}
-	defer func() { _ = f.Close() }()
-	return detectKeyTypeIn(f)
+	if err != nil {
+		return "", err
+	}
+	switch it.label {
+	case "RSA PRIVATE KEY":
+		return KeyTypeRSA, nil
+	case "EC PRIVATE KEY":
+		return KeyTypeEC, nil
+	case "PRIVATE KEY":
+		if name := pkcs8Name(it.block.Bytes); name != "" {
+			return KeyType(name), nil
+		}
+	}
+	return KeyTypePKCS8, nil
 }

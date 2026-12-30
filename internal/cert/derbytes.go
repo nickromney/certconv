@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 )
 
 // ErrNoDERForm means DERBytes has no DER form for a file of that type.
@@ -34,23 +32,15 @@ func (e *Engine) DERBytes(ctx context.Context, path, password, keyPassword strin
 		if err != nil {
 			return nil, err
 		}
-		return viaPEMFile(pemOut, func(pemPath string) ([]byte, error) {
-			return e.CertDER(ctx, pemPath)
-		})
+		it, err := firstItem(pemItems(pemOut), itemCert)
+		if err != nil {
+			return nil, fmt.Errorf("read pfx certificates: %w", err)
+		}
+		return e.itemDER(ctx, it)
 	case FileTypeBase64:
-		return viaTempDir("certconv-quick-der-*", "decoded.der", func(out string) ([]byte, error) {
-			if err := e.FromBase64(ctx, path, out); err != nil {
-				return nil, err
-			}
-			return readNonEmpty(out)
-		})
+		return nonEmptyDER(decodeBase64File(path))
 	case FileTypeKey:
-		return viaTempDir("certconv-quick-der-*", "key.der", func(out string) ([]byte, error) {
-			if err := e.ToDER(ctx, path, out, true, keyPassword); err != nil {
-				return nil, err
-			}
-			return readNonEmpty(out)
-		})
+		return nonEmptyDER(e.keyDER(ctx, path, keyPassword))
 	default:
 		if isDER, err := IsDEREncoded(path); err == nil && isDER {
 			return readNonEmpty(path)
@@ -60,7 +50,10 @@ func (e *Engine) DERBytes(ctx context.Context, path, password, keyPassword strin
 }
 
 func readNonEmpty(path string) ([]byte, error) {
-	b, err := os.ReadFile(path)
+	return nonEmptyDER(ReadInput(path))
+}
+
+func nonEmptyDER(b []byte, err error) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
@@ -68,15 +61,4 @@ func readNonEmpty(path string) ([]byte, error) {
 		return nil, fmt.Errorf("conversion to DER produced empty output")
 	}
 	return b, nil
-}
-
-// viaTempDir gives fn a file path inside a private directory that is removed,
-// with whatever fn left in it, before viaTempDir returns.
-func viaTempDir(pattern, name string, fn func(path string) ([]byte, error)) ([]byte, error) {
-	dir, err := os.MkdirTemp("", pattern)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = os.RemoveAll(dir) }()
-	return fn(filepath.Join(dir, name))
 }

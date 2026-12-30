@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/nickromney/certconv/internal/cert"
 	"github.com/spf13/cobra"
 )
 
@@ -46,6 +47,11 @@ func (s *secretFlag) warnIfInline() {
 // fromStdin reports whether the secret will consume stdin.
 func (s *secretFlag) fromStdin() bool {
 	return s.stdin || strings.TrimSpace(s.file) == "-"
+}
+
+// given reports whether any of the secret's flags is on the command line.
+func (s *secretFlag) given(cmd *cobra.Command) bool {
+	return s.stdin || cmd.Flags().Changed(s.name) || cmd.Flags().Changed(s.name+"-file")
 }
 
 func loadSecret(cmd *cobra.Command, value string, fromStdin bool, fromFile string, valueFlag, stdinFlag, fileFlag string) (string, error) {
@@ -96,7 +102,7 @@ func readSecretFromFile(cmd *cobra.Command, flagName string, path string) (strin
 	if path == "-" {
 		return readSecretFromStdin(cmd, flagName)
 	}
-	b, err := os.ReadFile(path)
+	b, err := cert.ReadInput(path)
 	if err != nil {
 		return "", err
 	}

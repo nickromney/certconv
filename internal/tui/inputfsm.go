@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -65,8 +66,8 @@ func (m Model) handleInputKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.processInputResult(action, value)
 
 	case "backspace":
-		if len(m.input.value) > 0 {
-			m.input.value = m.input.value[:len(m.input.value)-1]
+		if _, size := utf8.DecodeLastRuneInString(m.input.value); size > 0 {
+			m.input.value = m.input.value[:len(m.input.value)-size]
 		}
 		return m, nil
 
@@ -75,8 +76,9 @@ func (m Model) handleInputKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	default:
-		if len(msg.String()) == 1 || msg.String() == " " {
-			m.input.value += msg.String()
+		// More than one rune arrives when text is pasted.
+		if (msg.Type == tea.KeyRunes || msg.Type == tea.KeySpace) && !msg.Alt {
+			m.input.value += strings.TrimRight(string(msg.Runes), "\r\n")
 		}
 		return m, nil
 	}
@@ -177,6 +179,9 @@ func (m Model) expiryCmd(days int) tea.Cmd {
 		if r.Valid {
 			return m.checkResult(fmt.Sprintf("Valid for %d more days (expires %s)", r.DaysLeft, r.ExpiryDate), "", true)
 		}
+		if r.NotYetValid {
+			return m.checkResult(fmt.Sprintf("Not valid yet (expires %s)", r.ExpiryDate), "", false)
+		}
 		return m.checkResult(fmt.Sprintf("Expires within %d days! (%s)", days, r.ExpiryDate), "", false)
 	}
 }
@@ -247,7 +252,7 @@ func (m Model) renderInput() string {
 
 	renderValue := safetext.Line(m.input.value)
 	if m.input.mode == "password" {
-		renderValue = strings.Repeat("*", len(m.input.value))
+		renderValue = strings.Repeat("*", utf8.RuneCountInString(m.input.value))
 	}
 	valueStyle := lipgloss.NewStyle().
 		Foreground(textColor)

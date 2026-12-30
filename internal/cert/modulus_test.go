@@ -55,7 +55,7 @@ func TestRSAModulus_NonRSAClassified(t *testing.T) {
 	path := dir + "/x.pem"
 	// We don't read the file in RSAModulus; DetectType will scan it though.
 	// Provide a minimal cert marker to avoid DetectType error.
-	writeTestFile(t, path, "-----BEGIN CERTIFICATE-----\nAAA\n-----END CERTIFICATE-----\n")
+	writeTestFile(t, path, "-----BEGIN CERTIFICATE-----\nMAA=\n-----END CERTIFICATE-----\n")
 
 	_, err := e.RSAModulus(context.Background(), path)
 	if !errors.Is(err, ErrNotRSA) {

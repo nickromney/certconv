@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 
+	"github.com/nickromney/certconv/internal/cert"
 	"github.com/nickromney/certconv/internal/safetext"
 	"github.com/spf13/cobra"
 )
@@ -95,6 +97,49 @@ func warn(msg string) {
 	}
 	g := sym("!", "WARN")
 	fmt.Fprintf(outStdout, "%s%s%s  %s\n", colorSeq("\033[0;33m"), g, colorSeq("\033[0m"), line(msg))
+}
+
+// notice is warn on stderr, for a command whose stdout is data and for telling
+// what a conversion left out.
+func notice(msg string) {
+	if outOpt.quiet {
+		return
+	}
+	fmt.Fprintf(outStderr, "%s%s%s  %s\n", colorSeq("\033[0;33m"), sym("!", "WARN"), colorSeq("\033[0m"), line(msg))
+}
+
+// noticeLeftOut says so when only the first certificate or private key in the
+// file at path was converted, because the output has room for one.
+func noticeLeftOut(path string, isKey bool) {
+	count, what := cert.CountCerts(path), "certificates"
+	if isKey {
+		count, what = cert.CountKeys(path), "private keys"
+	}
+	if count > 1 {
+		notice(fmt.Sprintf("%s holds %d %s; only the first usable one was converted", path, count, what))
+	}
+}
+
+// noticeNotCopied names the private keys and other blocks that combine found and
+// left out.
+func noticeNotCopied(certPath, keyPath, caPath string) {
+	if n := cert.CountKeys(keyPath); n > 1 {
+		notice(fmt.Sprintf("%s holds %d private keys; only the first usable one was copied", keyPath, n))
+	}
+	for _, path := range []string{certPath, caPath} {
+		if path != "" && path != keyPath && cert.CountKeys(path) > 0 {
+			notice(fmt.Sprintf("%s also holds a private key, which was not copied", path))
+		}
+	}
+	paths := []string{certPath, keyPath, caPath}
+	for i, path := range paths {
+		if path == "" || slices.Contains(paths[:i], path) {
+			continue
+		}
+		if labels := cert.OtherBlocks(path); len(labels) > 0 {
+			notice(fmt.Sprintf("%s also holds other blocks (%s), which were not copied", path, strings.Join(labels, ", ")))
+		}
+	}
 }
 
 func errMsg(msg string) {

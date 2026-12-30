@@ -8,5 +8,4 @@
 #   ordinal      which mutant of that mutator on the line, counting from the left
 # A surviving mutant is printed in this form, ready to copy, once it has a reason.
 internal/cert/output.go	CONDITIONALS_BOUNDARY	1:1	for i := 1; i < 10_000; i++ {	With <= the extra pass tries file-10000, which is also what the fallback after the loop returns, so both forms return the same path for any directory.
-internal/cert/bytes.go	INVERT_LOOPCTRL	2:1	continue	Inside a switch in a for loop with nothing after the switch: break leaves the switch and the loop goes on to the next block, exactly as continue does.
-internal/cert/bytes.go	INVERT_LOOPCTRL	3:1	continue	Inside a switch in a for loop with nothing after the switch: break leaves the switch and the loop goes on to the next block, exactly as continue does.
+internal/cert/items.go	CONDITIONALS_BOUNDARY	1:1	if len(der) < 2 || der[0] != derSequenceTag || der[1] == 0x80 || der[1] > 0x83 {	With <= two bytes are refused here instead of at the end, where nothing follows the header, so the second result is false either way and no caller looks at the first.

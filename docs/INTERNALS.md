@@ -62,6 +62,11 @@ func fdArg(extraIndex int) string {
 }
 ```
 
+Certificates and keys out of PEM files go to openssl on its standard input
+(`ExtraFile.Stdin`); see the next section. Descriptors are never named as files,
+`/dev/fd/N`: on macOS openssl now and then fails to open one, with "Bad file
+descriptor", when several run at once. `fd:N` does not open anything.
+
 The password never appears in `argv`. It exists only in kernel pipe buffers
 private to the process. Once openssl reads and the pipe closes, the data is
 gone. This matters because `argv` is visible to every user on the system via
@@ -70,7 +75,8 @@ gone. This matters because `argv` is visible to every user on the system via
 On Windows, `ExtraFiles` is not supported. The fallback writes each secret to
 a temp file with `0o600` permissions (not enforced on Windows), rewrites `fd:N` args to `file:<path>`,
 and cleans up via a deferred `cleanup()` function. Less ideal (secrets hit
-disk briefly), but still avoids `argv` exposure.
+disk briefly), but still avoids `argv` exposure. Private keys go to standard
+input there too, not to a file.
 
 Verified by: `TestSecretsReachOpenSSLByFileDescriptorNeverArgv` in
 `internal/cert/engine_contract_test.go` (every operation that takes a
@@ -82,6 +88,60 @@ that nothing is written to the temp directory),
 `TestNoPassphraseIsBuiltIntoAnArgument` in `test/arch/invariants_test.go`.
 The Windows fallback is covered by `TestRewriteArgsWithTempSecretFiles`, run
 on every platform; nothing here runs `openssl` on Windows itself.
+
+## Choosing the certificate or key
+
+`pem.Decode` and OpenSSL both pass over a PEM block they cannot read and go on to
+the next one, and they do not agree on what they can read. So neither decides
+which block is meant. `pemItems` in `internal/cert/items.go` finds everything in
+a file that is, or looks like, a block, and decodes each strictly. Lines without a
+`BEGIN` line, or below a label nobody knows, count as a damaged certificate or key
+only if they decode to the start of one (`derStart`): rows of `=`, digests and
+paths are Base64 to look at too.
+
+- `firstItem` returns the first certificate or key, or an error if that one is
+  not sound. It never tries the next.
+- `itemsOf` returns all of a kind, for operations that use every certificate.
+- openssl is given the chosen blocks on standard input and not the name of the
+  PEM file, so it has nothing else to choose. For a PFX that is the key and then
+  the certificates: `pkcs12 -export` reads both from there. DER holds one object
+  and is passed by name, after `nothingAfterDER` has checked that.
+- `verify` needs a second input, the CA file, and uses all of it. openssl is given
+  its name if the certificates are written there in the form every openssl reads.
+  If not (DER, a pipe, a byte order mark, other blocks, blank lines inside one), `withCAFile` makes
+  a copy in a 0700 temporary folder and removes it, also after SIGINT, SIGTERM or
+  SIGHUP. No private key is ever copied to a temporary file for openssl to read.
+
+Verified by: `TestADamagedFirstItemStopsEverything`,
+`TestDamageAfterTheChosenItem`, `TestTextAroundTheBlocksIsPassedOver` and
+`TestOpenSSLIsNeverGivenThePEMFile` in `internal/cert/items_test.go`.
+
+## Reading inputs
+
+An input may be a pipe, which can be read only once, while a command looks at a
+file several times: for its type, to use it, and to tell what was left out. So
+every input is read through `ReadInput` or `openInput` in `internal/cert/input.go`,
+which keep what came out of a pipe. They read `/dev/stdin` and `/dev/fd/N` as open
+descriptors, for the reason given above, and not by name. `ToPFX` and `CombinePEM` read each file once
+into a `pair` and use only that. Before they write, both compare the number of
+certificates in the output with the number in the inputs.
+
+Verified by: `TestEveryInputMayBeAPipe` in `internal/cli/pipe_test.go` and
+`TestToPFX_CountsWhatItWrote` in `internal/cert/input_test.go` and
+`TestReadInput_Descriptors` in `internal/cert/input_unix_test.go`.
+
+## What verify trusts
+
+Only `VerifyChain` asks OpenSSL about trust. `chain` checks signatures in Go and
+says nothing about trust, `match` compares public keys, and `from-pfx` only
+unpacks. OpenSSL adds the CAs installed on the computer to the CA file it is
+given, so `opensslEnv` points `SSL_CERT_DIR` and `SSL_CERT_FILE` at a path that
+cannot exist, in the environment of the openssl process only. If openssl ends
+without a word about the certificate, that is an error and not a verdict.
+
+Verified by: `TestVerifyChain_TrustsOnlyTheCAFile` in
+`internal/cert/bundle_test.go`, and `TestVerifyChain_TemporaryFolder` and
+`TestVerifyChain_WhenStopped` in `internal/cert/verify_test.go`.
 
 ## Atomic no-overwrite file output
 
@@ -102,16 +162,19 @@ Used by pure-Go operations (`ToBase64`, `FromBase64`, `CombinePEM`). Calls
 `ensureNotExists` first for the friendly message, then opens with
 `O_WRONLY|O_CREATE|O_EXCL`. The `O_EXCL` flag is a kernel-level guarantee:
 the `open` syscall atomically fails if the path exists. This closes the
-TOCTOU (time-of-check-to-time-of-use) race between `stat()` and `open()`.
+TOCTOU (time-of-check-to-time-of-use) race between `stat()` and `open()`. If
+the write then fails, on a full disk for example, the partial file is removed.
 
 ### Layer 3: `commitTempFile`
 
 Used by operations that shell out to openssl (`ToPFX`, `FromPFX`, `ToDER`,
-`FromDER`), where the write is done by a subprocess. The pattern:
+`FromDER`). The pattern:
 
 1. `newTempPath(dest)` creates a temp file in the **same directory** as the
    destination (so the subsequent link doesn't cross filesystem boundaries).
-2. Tell openssl to write to the temp path.
+2. Write to the temp path. What may hold a private key comes from openssl's
+   stdout and is written here in one go, so that stopping certconv while openssl
+   runs cannot leave a key behind in a temp file.
 3. `os.Link(tmp, dest)` -- atomic, fails if `dest` exists.
 4. `os.Remove(tmp)` to clean up.
 5. `defer os.Remove(tmp)` in the caller ensures cleanup on error paths too.
@@ -120,6 +183,10 @@ Used by operations that shell out to openssl (`ToPFX`, `FromPFX`, `ToDER`,
 atomically if the destination already exists. The double-check
 (`ensureNotExists` + `Link`) gives a user-friendly error in the common case
 and a hard guarantee in the race-condition case.
+
+A filesystem without hard links, such as exFAT, gets a copy made by
+`writeFileExclusive` instead. Several files that belong together (`FromPFX`,
+`FromP7B`) go through `commitStagedOutputs`, which publishes all of them or none.
 
 ### Suggestion on conflict
 
@@ -377,12 +444,9 @@ they navigate to another file.
 ### Temp file permissions
 
 `newTempPath` creates temp files via `os.CreateTemp`, which defaults to
-`0o600` (modulo umask). `commitTempFile` calls `os.Chmod(dest, perm)` after
-`os.Link(tmp, dest)`. Between the link and chmod, the file briefly exists at
-the destination with the temp file's permissions. This is always safe in the
-conservative direction: key files target `0o600` (same as the temp default),
-and cert files target `0o644` (briefly more restrictive than intended, never
-less).
+`0o600` (modulo umask). `publish` sets the final permissions on the temp file
+before it links it, so the destination never exists with any others: `0o600` for
+a file that may hold a key, `0o644` for certificates.
 
 Verified by: `TestOutputsThatCanHoldAKeyArePrivate` in
 `internal/cert/engine_contract_test.go`.

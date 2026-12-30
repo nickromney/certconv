@@ -1,50 +1,81 @@
 package cert
 
 import (
-	"bufio"
+	"bytes"
+	"cmp"
 	"context"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
+	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
+	"syscall"
 )
 
-// VerifyChain verifies a certificate against a CA bundle.
+// VerifyChain verifies the first certificate at certPath against the
+// certificates at caPath, and trusts no others.
 func (e *Engine) VerifyChain(ctx context.Context, certPath, caPath string) (*VerifyResult, error) {
-	var output string
-	asked := false
-	err := withPEMCopy(certPath, func(certPEM string) error {
-		return withPEMCopy(caPath, func(caPEM string) error {
-			asked = true
-			stdout, stderr, err := e.exec.Run(ctx, "verify", "-CAfile", caPEM, certPEM)
-			// openssl names the files it was given.
-			output = strings.NewReplacer(certPEM, certPath, caPEM, caPath).Replace(string(stdout) + string(stderr))
-			return err
-		})
-	})
-	if !asked {
+	certFile, err := readInput(certPath)
+	if err != nil {
 		return nil, fmt.Errorf("verify certificate: %w", err)
 	}
+	certs, err := certsAsPEM(certFile, true)
+	if err != nil {
+		return nil, fmt.Errorf("verify certificate: %w", err)
+	}
+	caFile, err := readInput(caPath)
+	if err != nil {
+		return nil, fmt.Errorf("verify certificate: CA file: %w", err)
+	}
+	cas, err := certsAsPEM(caFile, false)
+	if err != nil {
+		return nil, fmt.Errorf("verify certificate: CA file: %w", err)
+	}
+	var stdout, stderr []byte
+	verified := false
+	err = withCAFile(ctx, caFile, cas, func(ctx context.Context, caFile string) error {
+		out, errOut, err := e.exec.RunWithExtraFiles(ctx, []ExtraFile{{Data: certs[0], Stdin: true}}, "verify", "-CAfile", caFile)
+		if noAnswer := unanswered(ctx, err); noAnswer != nil {
+			return noAnswer
+		}
+		// Whatever openssl says about the certificate names it. Without that it
+		// has said nothing, as when a library it needs is missing.
+		if !strings.Contains(string(out)+string(errOut), "stdin") {
+			return fmt.Errorf("openssl gave no answer: %w", preferStderr(cmp.Or(err, ErrEmptyOutput), errOut))
+		}
+		stdout, stderr = out, []byte(strings.ReplaceAll(string(errOut), caFile, caPath))
+		verified = err == nil && slices.Contains(strings.Split(strings.ReplaceAll(string(out), "\r", ""), "\n"), "stdin: OK")
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("verify certificate: %w", err)
+	}
+	// openssl read the certificate from its standard input.
+	output := strings.ReplaceAll(string(stdout)+string(stderr), "stdin: ", certPath+": ")
 
 	result := &VerifyResult{
 		Output: strings.TrimSpace(output),
 	}
 
-	if err == nil && strings.Contains(output, ": OK") {
+	if verified {
 		result.Valid = true
 		return result, nil
 	}
 
-	// Build diagnostic details
+	// Build diagnostic details from openssl's words, and not from the file's name.
+	said := string(stdout) + string(stderr)
 	var details []string
-	if strings.Contains(output, "expired") || strings.Contains(output, "Expire") {
+	if strings.Contains(said, "expired") || strings.Contains(said, "Expire") {
 		details = append(details, "Certificate or CA has expired")
 	}
-	if strings.Contains(output, "unable to get local issuer") {
+	if strings.Contains(said, "unable to get local issuer") {
 		details = append(details, "Certificate issuer not found in CA bundle")
 	}
-	if strings.Contains(output, "self") && strings.Contains(output, "signed") {
+	if strings.Contains(said, "self") && strings.Contains(said, "signed") {
 		details = append(details, "Certificate is self-signed")
 	}
 	result.Details = strings.Join(details, "; ")
@@ -52,21 +83,109 @@ func (e *Engine) VerifyChain(ctx context.Context, certPath, caPath string) (*Ver
 	return result, nil
 }
 
-// withPEMCopy gives fn a path to the certificate at path in PEM: path itself,
-// or for DER a temporary copy. "openssl verify" has no option for DER input,
-// and LibreSSL's reads only PEM.
-func withPEMCopy(path string, fn func(pemPath string) error) error {
-	if ft, err := DetectType(path); err != nil || ft != FileTypeDER {
-		return fn(path) // openssl reports a file that cannot be read
+// unanswered returns an error if openssl was stopped, perhaps halfway through what
+// it had to say.
+func unanswered(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
 	}
-	der, err := os.ReadFile(path)
-	if err != nil {
+	var stopped *exec.ExitError
+	if errors.As(err, &stopped) && stopped.ExitCode() == -1 {
 		return err
 	}
-	_, err = viaPEMFile(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), func(pemPath string) ([]byte, error) {
-		return nil, fn(pemPath)
+	return nil
+}
+
+// withCAFile runs use with the name of a file that holds the certificates cas,
+// read from file, and that every openssl can read. That is the file itself when they
+// are written there in just this form. Otherwise, for DER, a pipe or a file with a
+// byte order mark, it is a copy in a temporary folder, removed also when certconv
+// is interrupted.
+func withCAFile(ctx context.Context, file input, cas [][]byte, use func(ctx context.Context, caFile string) error) error {
+	if !readsOnce(file.path) && holdsAsWritten(file.data, cas) {
+		return use(ctx, file.path)
+	}
+
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	defer stop()
+	dir, err := os.MkdirTemp("", "certconv-ca-*") // mode 0700
+	if err != nil {
+		return fmt.Errorf("the CA file has to be converted to PEM first, which needs a temporary folder: %w", err)
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	copied := filepath.Join(dir, "ca.pem")
+	if err := writeFileExclusive(copied, bytes.Join(cas, nil), 0o600); err != nil {
+		return err
+	}
+	return use(ctx, copied)
+}
+
+// holdsAsWritten reports whether every one of the PEM blocks is in data just as
+// it stands, with no other blocks between them and no byte order mark. OpenSSL 4
+// can stop at a PGP block.
+func holdsAsWritten(data []byte, blocks [][]byte) bool {
+	data = append([]byte("\n"), bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n"))...)
+	return !bytes.Contains(data, utf8BOM) && bytes.Count(data, []byte("-----BEGIN ")) == len(blocks) && !slices.ContainsFunc(blocks, func(block []byte) bool {
+		return !bytes.Contains(data, append([]byte("\n"), bytes.TrimSpace(block)...))
 	})
-	return err
+}
+
+// certsAsPEM returns the certificates in the file at path, or only the first, as
+// PEM: "openssl verify" has no option for DER input, and LibreSSL's reads only
+// PEM. Trust settings in a TRUSTED CERTIFICATE are kept.
+func certsAsPEM(in input, firstOnly bool) ([][]byte, error) {
+	if ft, err := DetectType(in.path); err == nil && ft == FileTypeDER {
+		if err := in.nothingAfterDER(); err != nil {
+			return nil, err
+		}
+		return [][]byte{pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: in.data})}, nil
+	}
+	first, err := in.first(itemCert)
+	if err != nil {
+		return nil, err
+	}
+	if firstOnly {
+		return [][]byte{first.pem()}, nil
+	}
+	certs, err := itemsOf(pemItems(in.data), itemCert)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", in.path, err)
+	}
+	blocks := make([][]byte, len(certs))
+	for i, it := range certs {
+		blocks[i] = it.pem()
+	}
+	return blocks, nil
+}
+
+// keyInput finds the first private key in a file, for openssl to read. We always
+// pass -passin so that openssl does not prompt.
+func keyInput(file input, keyPassword string) (certInput, error) {
+	it, err := file.first(itemKey)
+	if err != nil {
+		return certInput{}, err
+	}
+	return certInput{
+		args:  []string{"-passin", fdArg(0)},
+		files: append([]ExtraFile{{Data: []byte(keyPassword)}}, onStdin(it).files...),
+	}, nil
+}
+
+// pkey runs "openssl pkey" over the first private key in a file.
+func (e *Engine) pkey(ctx context.Context, file input, keyPassword string, args ...string) (stdout, stderr []byte, err error) {
+	in, err := keyInput(file, keyPassword)
+	if err != nil {
+		return nil, nil, err
+	}
+	return e.exec.RunWithExtraFiles(ctx, in.files, slices.Concat([]string{"pkey"}, in.args, args)...)
+}
+
+func joinItems(items []pemItem) []byte {
+	var out []byte
+	for _, it := range items {
+		out = append(out, it.pem()...)
+	}
+	return out
 }
 
 // MatchKeyToCert checks whether a private key matches a certificate by comparing
@@ -75,11 +194,23 @@ func withPEMCopy(path string, fn func(pemPath string) error) error {
 // keyPassword may be empty. We always provide an explicit -passin argument so
 // openssl does not try to prompt interactively in non-TTY contexts.
 func (e *Engine) MatchKeyToCert(ctx context.Context, certPath, keyPath string, keyPassword string) (*MatchResult, error) {
-	certPub, err := e.certPublicKey(ctx, certPath)
+	certFile, err := readInput(certPath)
+	if err != nil {
+		return nil, fmt.Errorf("read certificate public key: %w", err)
+	}
+	keyFile, err := readInput(keyPath)
+	if err != nil {
+		return nil, fmt.Errorf("read key public key: %w", err)
+	}
+	return e.match(ctx, certFile, keyFile, keyPassword)
+}
+
+func (e *Engine) match(ctx context.Context, certFile, keyFile input, keyPassword string) (*MatchResult, error) {
+	certPub, err := e.certPublicKey(ctx, certFile)
 	if err != nil {
 		return nil, err
 	}
-	return e.matchKeyToPublicKey(ctx, certPub, keyPath, keyPassword)
+	return e.matchKeyToPublicKey(ctx, certPub, keyFile, keyPassword)
 }
 
 // maxKeyCandidates caps how many keys FindMatchingKey asks openssl about, so
@@ -115,10 +246,8 @@ func (e *Engine) FindMatchingKey(ctx context.Context, certPath string) (string, 
 		}
 		seen[keyPath] = true
 
-		if ft, _ := DetectType(keyPath); ft != FileTypeKey && ft != FileTypeCombined {
-			continue
-		}
-		if err := ValidatePEMKey(keyPath); err != nil {
+		key, ok := readKeyFile(keyPath)
+		if !ok {
 			continue
 		}
 
@@ -130,15 +259,32 @@ func (e *Engine) FindMatchingKey(ctx context.Context, certPath string) (string, 
 		// The certificate's public key is read once, however many keys are
 		// tried. If it cannot be read, no key can match.
 		if certPub == nil {
-			if certPub, err = e.certPublicKey(ctx, certPath); err != nil {
+			certFile, err := readInput(certPath)
+			if err != nil {
+				return "", nil
+			}
+			if certPub, err = e.certPublicKey(ctx, certFile); err != nil {
 				return "", nil
 			}
 		}
-		if r, err := e.matchKeyToPublicKey(ctx, certPub, keyPath, ""); err == nil && r.Match {
+		if r, err := e.matchKeyToPublicKey(ctx, certPub, key, ""); err == nil && r.Match {
 			return keyPath, nil
 		}
 	}
 	return "", nil
+}
+
+// readKeyFile reads the file at path if it holds a sound private key.
+func readKeyFile(path string) (input, bool) {
+	if ft, _ := DetectType(path); ft != FileTypeKey && ft != FileTypeCombined {
+		return input{}, false
+	}
+	key, err := readInput(path)
+	if err != nil {
+		return input{}, false
+	}
+	_, err = key.first(itemKey)
+	return key, err == nil
 }
 
 // keyCandidates lists paths that may hold certPath's key, likeliest first.
@@ -168,14 +314,12 @@ func keyCandidates(certPath string, entries []os.DirEntry) []string {
 	return candidates
 }
 
-func (e *Engine) certPublicKey(ctx context.Context, certPath string) ([]byte, error) {
-	ft, _ := DetectType(certPath)
-	args := []string{"x509", "-in", certPath, "-pubkey", "-noout"}
-	if ft == FileTypeDER {
-		args = []string{"x509", "-in", certPath, "-inform", "DER", "-pubkey", "-noout"}
+func (e *Engine) certPublicKey(ctx context.Context, certFile input) ([]byte, error) {
+	in, err := firstCertInput(certFile)
+	if err != nil {
+		return nil, fmt.Errorf("read certificate public key: %w", err)
 	}
-
-	certPub, certStderr, err := e.exec.Run(ctx, args...)
+	certPub, certStderr, err := e.x509(ctx, in, "-pubkey", "-noout")
 	if err != nil {
 		msg := strings.TrimSpace(string(certStderr))
 		if msg != "" {
@@ -186,12 +330,8 @@ func (e *Engine) certPublicKey(ctx context.Context, certPath string) ([]byte, er
 	return certPub, nil
 }
 
-func (e *Engine) matchKeyToPublicKey(ctx context.Context, certPub []byte, keyPath, keyPassword string) (*MatchResult, error) {
-	keyExtra := []ExtraFile{{Data: []byte(keyPassword)}}
-	keyPub, keyStderr, err := e.exec.RunWithExtraFiles(ctx, keyExtra,
-		"pkey", "-in", keyPath, "-pubout",
-		"-passin", fdArg(0),
-	)
+func (e *Engine) matchKeyToPublicKey(ctx context.Context, certPub []byte, keyFile input, keyPassword string) (*MatchResult, error) {
+	keyPub, keyStderr, err := e.pkey(ctx, keyFile, keyPassword, "-pubout")
 	if err != nil {
 		msg := strings.TrimSpace(string(keyStderr))
 		if msg != "" {
@@ -230,36 +370,4 @@ func normalizePEMPayload(s string) string {
 		out.WriteString(line)
 	}
 	return out.String()
-}
-
-// ValidatePEMCert checks that a file is a valid PEM certificate.
-func ValidatePEMCert(path string) error {
-	found, err := scanFileMarkers(path)
-	if err != nil {
-		return err
-	}
-	if !found.cert {
-		return fmt.Errorf("not a PEM certificate: %s (expected: -----BEGIN CERTIFICATE-----)", path)
-	}
-	return nil
-}
-
-// ValidatePEMKey checks that a file contains a PEM private key header.
-func ValidatePEMKey(path string) error {
-	f, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = f.Close() }()
-
-	scanner := bufio.NewScanner(f)
-	for scanner.Scan() {
-		if keyHeaderRE.MatchString(scanner.Text()) {
-			return nil
-		}
-	}
-	if err := scanner.Err(); err != nil {
-		return err
-	}
-	return fmt.Errorf("not a PEM private key: %s", path)
 }

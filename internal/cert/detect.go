@@ -90,7 +90,7 @@ func DetectType(path string) (FileType, error) {
 	// A DER file can hold a run of bytes too long to scan as a line, so this
 	// comes before a scanning error is reported.
 	if isDER, _ := IsDEREncoded(path); isDER {
-		if data, _ := os.ReadFile(path); holdsDERCertificate(ext, data) {
+		if data, _ := ReadInput(path); holdsDERCertificate(ext, data) {
 			return FileTypeDER, nil
 		}
 	}
@@ -178,7 +178,7 @@ func (m pemMarkers) fileType() FileType {
 }
 
 func scanFileMarkers(path string) (pemMarkers, error) {
-	f, err := os.Open(path)
+	f, err := openInput(path)
 	if err != nil {
 		return pemMarkers{}, err
 	}
@@ -212,7 +212,7 @@ func scanMarkers(r io.Reader) (pemMarkers, error) {
 }
 
 func hasPublicKeyMarker(path string) bool {
-	f, err := os.Open(path)
+	f, err := openInput(path)
 	if err != nil {
 		return false
 	}
@@ -225,7 +225,7 @@ const derSequenceTag = 0x30
 
 // IsDEREncoded checks if a file starts with the ASN.1 SEQUENCE tag (0x30).
 func IsDEREncoded(path string) (bool, error) {
-	f, err := os.Open(path)
+	f, err := openInput(path)
 	if err != nil {
 		return false, err
 	}

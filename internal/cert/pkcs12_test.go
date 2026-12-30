@@ -34,7 +34,7 @@ func (f *fakeExecutor) RunWithExtraFiles(ctx context.Context, _ []ExtraFile, arg
 			return nil, []byte("...inner_evp_generic_fetch:unsupported..."), errors.New("exit status 1")
 		}
 		// Second attempt with -legacy succeeds and returns PEM (content isn't parsed by our fake x509).
-		return []byte("-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n"), nil, nil
+		return []byte("-----BEGIN CERTIFICATE-----\nMAA=\n-----END CERTIFICATE-----\n"), nil, nil
 
 	case "x509":
 		// Summary parsing expects these lines.

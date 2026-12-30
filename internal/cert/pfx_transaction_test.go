@@ -97,10 +97,10 @@ func TestFromPFX_FailureAllowsRetry(t *testing.T) {
 			if err != nil {
 				t.Fatalf("retry failed: %v", err)
 			}
-			if err := ValidatePEMCert(result.CertFile); err != nil {
+			if err := validatePEMCert(result.CertFile); err != nil {
 				t.Fatal(err)
 			}
-			if err := ValidatePEMKey(result.KeyFile); err != nil {
+			if err := validatePEMKey(result.KeyFile); err != nil {
 				t.Fatal(err)
 			}
 			info, err := os.Stat(result.KeyFile)

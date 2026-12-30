@@ -84,7 +84,7 @@ func TestFromDER_Cert_WithoutOpenSSL(t *testing.T) {
 	if exec.calls != 0 {
 		t.Errorf("expected no openssl invocations for a well-formed DER cert, got %d", exec.calls)
 	}
-	if err := ValidatePEMCert(pemPath); err != nil {
+	if err := validatePEMCert(pemPath); err != nil {
 		t.Errorf("converted PEM not valid: %v", err)
 	}
 
@@ -138,7 +138,7 @@ func TestToDER_Cert_FallsBackToOpenSSLWhenGoParseFails(t *testing.T) {
 	// passes the marker check, fails crypto/x509, and so must reach openssl.
 	garbage := pem.EncodeToMemory(&pem.Block{
 		Type:  "CERTIFICATE",
-		Bytes: []byte("this is not DER at all"),
+		Bytes: []byte{0x30, 0x03, 2, 1, 1},
 	})
 	certPath := filepath.Join(dir, "odd.pem")
 	if err := os.WriteFile(certPath, garbage, 0o644); err != nil {
@@ -164,7 +164,7 @@ func TestToDER_Cert_ErrorMentionsBothPathsWhenAllFail(t *testing.T) {
 	dir := t.TempDir()
 	garbage := pem.EncodeToMemory(&pem.Block{
 		Type:  "CERTIFICATE",
-		Bytes: []byte("still not DER"),
+		Bytes: []byte{0x30, 0x03, 2, 1, 2},
 	})
 	certPath := filepath.Join(dir, "odd.pem")
 	if err := os.WriteFile(certPath, garbage, 0o644); err != nil {

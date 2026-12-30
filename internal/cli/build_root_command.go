@@ -215,6 +215,14 @@ func runQuickDER(cmd *cobra.Command, engine *cert.Engine, args []string, passwor
 	if err != nil {
 		return err
 	}
+	if ft, err := cert.DetectType(input); err == nil {
+		switch ft {
+		case cert.FileTypeCert, cert.FileTypeCombined:
+			noticeLeftOut(input, false)
+		case cert.FileTypeKey:
+			noticeLeftOut(input, true)
+		}
+	}
 	_, err = stdout.Write(out)
 	return err
 }

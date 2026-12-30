@@ -2,6 +2,8 @@ package cert
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"os"
@@ -12,9 +14,9 @@ import (
 )
 
 const (
-	unencryptedKey = "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n"
-	encryptedKey   = "-----BEGIN ENCRYPTED PRIVATE KEY-----\nAAAA\n-----END ENCRYPTED PRIVATE KEY-----\n"
-	fakeCertPEM    = "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n"
+	unencryptedKey = "-----BEGIN PRIVATE KEY-----\nMAA=\n-----END PRIVATE KEY-----\n"
+	encryptedKey   = "-----BEGIN ENCRYPTED PRIVATE KEY-----\nMAA=\n-----END ENCRYPTED PRIVATE KEY-----\n"
+	fakeCertPEM    = "-----BEGIN CERTIFICATE-----\nMAA=\n-----END CERTIFICATE-----\n"
 )
 
 // keySearch is an openssl stand-in for which the key files named in matching
@@ -33,7 +35,7 @@ func (k *keySearch) Run(ctx context.Context, args ...string) ([]byte, []byte, er
 	return k.RunWithExtraFiles(ctx, nil, args...)
 }
 
-func (k *keySearch) RunWithExtraFiles(_ context.Context, _ []ExtraFile, args ...string) ([]byte, []byte, error) {
+func (k *keySearch) RunWithExtraFiles(_ context.Context, files []ExtraFile, args ...string) ([]byte, []byte, error) {
 	const pub = "-----BEGIN PUBLIC KEY-----\n%s\n-----END PUBLIC KEY-----\n"
 	if args[0] == "x509" {
 		k.certReads = append(k.certReads, slices.Clone(args))
@@ -42,7 +44,8 @@ func (k *keySearch) RunWithExtraFiles(_ context.Context, _ []ExtraFile, args ...
 		}
 		return []byte(fmt.Sprintf(pub, "CERT")), nil, nil
 	}
-	name := filepath.Base(args[slices.Index(args, "-in")+1])
+	block, _ := pem.Decode(files[len(files)-1].Data)
+	name := string(block.Bytes[2:])
 	k.tried = append(k.tried, name)
 	if k.onKey != nil {
 		k.onKey()
@@ -56,11 +59,18 @@ func (k *keySearch) RunWithExtraFiles(_ context.Context, _ []ExtraFile, args ...
 	return []byte(fmt.Sprintf(pub, "OTHER")), nil, nil
 }
 
+// keyNamed is a stand-in for a key that openssl's stand-in knows by name.
+func keyNamed(name, content string) []byte {
+	der := append([]byte{0x30, byte(len(name))}, name...)
+	const empty = "PRIVATE KEY-----\nMAA=\n"
+	return []byte(strings.Replace(content, empty, "PRIVATE KEY-----\n"+base64.StdEncoding.EncodeToString(der)+"\n", 1))
+}
+
 func keyDir(t *testing.T, files map[string]string) string {
 	t.Helper()
 	dir := t.TempDir()
 	for name, content := range files {
-		write(t, dir, name, []byte(content))
+		write(t, dir, name, keyNamed(name, content))
 	}
 	return dir
 }
@@ -95,7 +105,7 @@ func TestFindMatchingKey_TriesTheLikeliestFilesFirst(t *testing.T) {
 	if want := []string{"site.key", "site.pem", "B.KEY", "a.key", "locked.key", "z.pem"}; !slices.Equal(exec.tried, want) {
 		t.Errorf("tried %v, want %v", exec.tried, want)
 	}
-	if len(exec.certReads) != 1 || !slices.Equal(exec.certReads[0], []string{"x509", "-in", certPath, "-pubkey", "-noout"}) {
+	if len(exec.certReads) != 1 || !slices.Equal(exec.certReads[0], []string{"x509", "-pubkey", "-noout"}) {
 		t.Errorf("certificate reads: %v", exec.certReads)
 	}
 
@@ -111,7 +121,7 @@ func TestFindMatchingKey_TriesTheLikeliestFilesFirst(t *testing.T) {
 	})
 
 	t.Run("a file holding a certificate and its key can match", func(t *testing.T) {
-		write(t, dir, "bundle.pem", []byte(fakeCertPEM+unencryptedKey))
+		write(t, dir, "bundle.pem", keyNamed("bundle.pem", fakeCertPEM+unencryptedKey))
 		t.Cleanup(func() { _ = os.Remove(filepath.Join(dir, "bundle.pem")) })
 		exec := &keySearch{matching: []string{"bundle.pem"}}
 		if got, err := NewEngine(exec).FindMatchingKey(ctx, certPath); got != filepath.Join(dir, "bundle.pem") || err != nil {
@@ -128,7 +138,7 @@ func TestFindMatchingKey_TriesTheLikeliestFilesFirst(t *testing.T) {
 
 	t.Run("a .pem certificate is not tried as its own key", func(t *testing.T) {
 		pemCert := filepath.Join(dir, "chain.pem")
-		write(t, dir, "chain.key", []byte(unencryptedKey))
+		write(t, dir, "chain.key", keyNamed("chain.key", unencryptedKey))
 		exec := &keySearch{matching: []string{"chain.key", "chain.pem"}}
 		if got, err := NewEngine(exec).FindMatchingKey(ctx, pemCert); got != filepath.Join(dir, "chain.key") || err != nil {
 			t.Errorf("got %q, %v", got, err)
@@ -187,7 +197,7 @@ func TestFindMatchingKey_WhenThereIsNothingToFind(t *testing.T) {
 	})
 
 	t.Run("an unreadable certificate matches nothing", func(t *testing.T) {
-		dir := keyDir(t, map[string]string{"site.crt": "junk", "site.key": unencryptedKey, "b.key": unencryptedKey})
+		dir := keyDir(t, map[string]string{"site.crt": fakeCertPEM, "site.key": unencryptedKey, "b.key": unencryptedKey})
 		exec := &keySearch{certErr: errExit, matching: []string{"site.key"}}
 		got, err := NewEngine(exec).FindMatchingKey(ctx, filepath.Join(dir, "site.crt"))
 		if got != "" || err != nil || len(exec.tried) != 0 || len(exec.certReads) != 1 {

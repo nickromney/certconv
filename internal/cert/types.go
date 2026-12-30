@@ -70,6 +70,9 @@ type ExpiryResult struct {
 	ExpiresAt  time.Time
 	DaysLeft   int
 	Valid      bool // true if cert is valid for the checked period
+
+	// NotYetValid means the certificate's first valid day is still to come.
+	NotYetValid bool `json:",omitempty"`
 }
 
 // VerifyResult holds the result of a chain verification.

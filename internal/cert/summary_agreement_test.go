@@ -74,7 +74,7 @@ func TestSummary_InProcessAgreesWithOpenSSL(t *testing.T) {
 	sshPublic := []byte("ssh-ed25519 " + sshPayloadPadded + " me@host\n")
 
 	// The same names, in the opposite order and with different escaping.
-	acmeName := [2]string{`CN=Acme CA,O=Acme\, Ltd,C=GB`, `C=GB, O=Acme, Ltd, CN=Acme CA`}
+	acmeName := [2]string{`CN=Acme CA,O=Acme, Ltd,C=GB`, `C=GB, O=Acme, Ltd, CN=Acme CA`}
 	leafName := [2]string{`CN=leaf,C=GB,1.2.840.113549.1.9.1=a@b.example`, `C=GB, CN=leaf, emailAddress=a@b.example`}
 	sshDiffers := map[string][2]string{"PublicKeyAlgorithm": {"ssh-ed25519", ""}, "PublicKeyComment": {"me@host", ""}}
 	leafDiffers := map[string][2]string{"Subject": leafName, "Issuer": acmeName}
@@ -100,8 +100,8 @@ func TestSummary_InProcessAgreesWithOpenSSL(t *testing.T) {
 		same("combined.key", slices.Concat(root.keyPEM(t), root.certPEM()), FileTypeCombined),
 		same("crlf.pem", []byte(strings.ReplaceAll(string(root.certPEM()), "\n", "\r\n")), FileTypeCert),
 		same("ec.key", root.keyPEM(t), FileTypeKey),
-		same("rsa.key", []byte("-----BEGIN RSA PRIVATE KEY-----\nAAAA\n-----END RSA PRIVATE KEY-----\n"), FileTypeKey),
-		same("p8.pem", []byte("-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n"), FileTypeKey),
+		same("rsa.key", []byte("-----BEGIN RSA PRIVATE KEY-----\nMAA=\n-----END RSA PRIVATE KEY-----\n"), FileTypeKey),
+		same("p8.pem", []byte("-----BEGIN PRIVATE KEY-----\nMAA=\n-----END PRIVATE KEY-----\n"), FileTypeKey),
 		same("odd.pub", []byte("neither kind of public key\n"), FileTypePublicKey),
 		same("root.b64", []byte(base64.StdEncoding.EncodeToString(root.cert.Raw)), FileTypeBase64),
 		same("notes.txt", []byte("this is not a certificate!\n"), FileTypeUnknown),
@@ -140,7 +140,7 @@ func TestSummary_InProcessAgreesWithOpenSSL(t *testing.T) {
 		"bad-cert-garbage.pem": {noAnswer, noAnswer},
 		"bad-der.bin":          {FileTypeUnknown, FileTypeUnknown},
 		"bad-empty.pem":        {FileTypeUnknown, FileTypeUnknown},
-		"bad-key-garbage.pem":  {FileTypeKey, FileTypeKey},
+		"bad-key-garbage.pem":  {noAnswer, noAnswer},
 		"bad-no-header.pem":    {FileTypeUnknown, FileTypeUnknown},
 		"bad.pfx":              {noAnswer, noAnswer},
 		"cert-as-pfx.pfx":      {noAnswer, noAnswer},
@@ -274,9 +274,10 @@ func TestSummary_AsksOpenSSLOnlyWhenGoCannotAnswer(t *testing.T) {
 }
 
 // comparedFields holds what a summary says that both sides work out for themselves.
-// openssl 3.1 and older put spaces around "=" in names.
+// openssl 3.1 and older put spaces around "=" in names, and quotes round a value
+// with a comma where newer versions escape the comma.
 func comparedFields(s *CertSummary) map[string]string {
-	name := strings.NewReplacer(" = ", "=")
+	name := strings.NewReplacer(" = ", "=", `"`, "", `\,`, ",")
 	return map[string]string{
 		"Subject":            name.Replace(s.Subject),
 		"Issuer":             name.Replace(s.Issuer),

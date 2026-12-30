@@ -3,7 +3,6 @@ package tui
 import (
 	"crypto/x509"
 	"fmt"
-	"os"
 	"strings"
 	"time"
 
@@ -11,7 +10,7 @@ import (
 )
 
 func chainSummaryForFile(path string) (string, bool) {
-	data, err := os.ReadFile(path)
+	data, err := cert.ReadInput(path)
 	if err != nil {
 		return "", false
 	}

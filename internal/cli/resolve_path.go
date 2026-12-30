@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/nickromney/certconv/internal/cert"
 )
 
 // resolvePath resolves a filename, checking CERTCONV_CERTS_DIR.
@@ -102,14 +104,14 @@ func requireFile(path string) error {
 	if path == "" {
 		return fmt.Errorf("file path required")
 	}
-	info, err := os.Stat(path)
+	isDir, err := cert.StatInput(path)
 	if os.IsNotExist(err) {
 		return fmt.Errorf("file not found: %s", path)
 	}
 	if err != nil {
 		return fmt.Errorf("cannot access file: %s: %w", path, err)
 	}
-	if info.IsDir() {
+	if isDir {
 		return fmt.Errorf("path is a directory: %s", path)
 	}
 	return nil

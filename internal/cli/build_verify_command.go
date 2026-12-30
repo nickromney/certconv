@@ -128,6 +128,9 @@ func buildExpiryCommand(engine *cert.Engine, pathInput *pathInputOptions) *cobra
 				return err
 			}
 			args = resolvedArgs
+			if days < 0 {
+				return &ExitError{Code: 2, Msg: "--days cannot be negative"}
+			}
 
 			path := resolvePath(args[0])
 			if err := requireFile(path); err != nil {
@@ -147,6 +150,10 @@ func buildExpiryCommand(engine *cert.Engine, pathInput *pathInputOptions) *cobra
 			if result.Valid {
 				success("Certificate valid for at least " + strconv.Itoa(days) + " more days")
 				return nil
+			}
+			if result.NotYetValid {
+				warn("Certificate is not valid yet")
+				return fmt.Errorf("certificate not yet valid")
 			}
 			warn("Certificate expires within " + strconv.Itoa(days) + " days (or already expired)")
 			return fmt.Errorf("certificate expiring")

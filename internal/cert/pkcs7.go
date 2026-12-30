@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -17,13 +18,17 @@ type FromP7BResult struct {
 
 // p7bCertsPEM returns the certificates in a P7B file as PEM.
 func (e *Engine) p7bCertsPEM(ctx context.Context, path string) ([]byte, error) {
-	args := []string{"pkcs7", "-print_certs", "-in", path}
+	in, err := forOpenSSL(path)
+	if err != nil {
+		return nil, fmt.Errorf("read p7b: %w", err)
+	}
+	args := slices.Concat([]string{"pkcs7", "-print_certs"}, in.args)
 	// openssl pkcs7 assumes PEM. A file that cannot be read is left for openssl
 	// to report.
 	if isDER, err := IsDEREncoded(path); err == nil && isDER {
 		args = append(args, "-inform", "DER")
 	}
-	stdout, stderr, err := e.exec.Run(ctx, args...)
+	stdout, stderr, err := e.exec.RunWithExtraFiles(ctx, in.files, args...)
 	if err != nil {
 		return nil, fmt.Errorf("read p7b: %w", preferStderr(err, stderr))
 	}
@@ -83,6 +88,7 @@ func (e *Engine) FromP7B(ctx context.Context, path, outDir string) (*FromP7BResu
 
 	base := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
 	result := &FromP7BResult{}
+	var files []outputFile
 
 	for i, c := range certs {
 		var buf bytes.Buffer
@@ -94,11 +100,12 @@ func (e *Engine) FromP7B(ctx context.Context, path, outDir string) (*FromP7BResu
 		dest := filepath.Join(outDir, name)
 		dest = NextAvailablePath(dest)
 
-		if err := writeFileExclusive(dest, buf.Bytes(), 0o644); err != nil {
-			return nil, fmt.Errorf("write cert %d: %w", i, err)
-		}
+		files = append(files, outputFile{dest, buf.Bytes(), 0o644})
 		result.CertFiles = append(result.CertFiles, dest)
 	}
 
+	if err := writeTogether(files); err != nil {
+		return nil, err
+	}
 	return result, nil
 }

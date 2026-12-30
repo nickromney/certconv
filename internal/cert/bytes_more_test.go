@@ -63,8 +63,9 @@ func TestSummaryFromBytes_PublicKeys(t *testing.T) {
 	}{
 		{"OpenSSH line", "id.pub", []byte("\n\nssh-ed25519 " + sshPayloadPadded + " me@host laptop\n"), "ssh-ed25519", "me@host laptop"},
 		{"PEM", "key.pub", good, "ECDSA P-256", ""},
-		// A block that does not parse is passed over for one that does.
-		{"corrupt block first", "key.pub", slices.Concat(corrupt, corruptRSA, leaf.certPEM(), good), "ECDSA P-256", ""},
+		{"after a certificate", "key.pub", slices.Concat(leaf.certPEM(), good), "ECDSA P-256", ""},
+		// A second key is not described in place of the first.
+		{"corrupt block first", "key.pub", slices.Concat(corrupt, corruptRSA, leaf.certPEM(), good), "", ""},
 		{"nothing usable", "key.pub", slices.Concat(corrupt, corruptRSA), "", ""},
 		{"empty", "key.pub", nil, "", ""},
 	} {
@@ -110,7 +111,7 @@ func TestCertDER_ReportsWhatOpenSSLSaid(t *testing.T) {
 	if got, err := NewEngine(exec).CertDER(context.Background(), path); err != nil || string(got) != "DER" {
 		t.Errorf("got %q, %v", got, err)
 	}
-	if strings.Join(exec.calls[0], " ") != "x509 -in "+path+" -inform PEM -outform DER -clrtrust -clrreject" {
+	if strings.Join(exec.calls[0], " ") != "x509 -outform DER -clrtrust -clrreject" {
 		t.Errorf("ran %v", exec.calls[0])
 	}
 }

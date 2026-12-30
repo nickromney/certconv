@@ -7,6 +7,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"net/url"
 	"os"
@@ -26,6 +27,7 @@ import (
 // arguments it was given.
 type scriptedExecutor struct {
 	calls  [][]string
+	files  [][]ExtraFile
 	answer func(args []string) (stdout, stderr string, err error)
 }
 
@@ -33,8 +35,9 @@ func (s *scriptedExecutor) Run(ctx context.Context, args ...string) ([]byte, []b
 	return s.RunWithExtraFiles(ctx, nil, args...)
 }
 
-func (s *scriptedExecutor) RunWithExtraFiles(_ context.Context, _ []ExtraFile, args ...string) ([]byte, []byte, error) {
+func (s *scriptedExecutor) RunWithExtraFiles(_ context.Context, files []ExtraFile, args ...string) ([]byte, []byte, error) {
 	s.calls = append(s.calls, slices.Clone(args))
+	s.files = append(s.files, files)
 	stdout, stderr, err := s.answer(args)
 	return []byte(stdout), []byte(stderr), err
 }
@@ -205,9 +208,9 @@ func TestSummary_KeysAndPublicKeys(t *testing.T) {
 		name, content string
 		want          CertSummary
 	}{
-		{"rsa.pem", "-----BEGIN RSA PRIVATE KEY-----\nAAAA\n-----END RSA PRIVATE KEY-----\n", CertSummary{FileType: FileTypeKey, KeyType: KeyTypeRSA}},
-		{"ec.pem", "-----BEGIN EC PRIVATE KEY-----\nAAAA\n-----END EC PRIVATE KEY-----\n", CertSummary{FileType: FileTypeKey, KeyType: KeyTypeEC}},
-		{"p8.pem", "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n", CertSummary{FileType: FileTypeKey, KeyType: KeyTypePKCS8}},
+		{"rsa.pem", "-----BEGIN RSA PRIVATE KEY-----\nMAA=\n-----END RSA PRIVATE KEY-----\n", CertSummary{FileType: FileTypeKey, KeyType: KeyTypeRSA}},
+		{"ec.pem", "-----BEGIN EC PRIVATE KEY-----\nMAA=\n-----END EC PRIVATE KEY-----\n", CertSummary{FileType: FileTypeKey, KeyType: KeyTypeEC}},
+		{"p8.pem", "-----BEGIN PRIVATE KEY-----\nMAA=\n-----END PRIVATE KEY-----\n", CertSummary{FileType: FileTypeKey, KeyType: KeyTypePKCS8}},
 		{"id.pub", "ssh-ed25519 " + sshPayloadPadded + " me@host\n", CertSummary{FileType: FileTypePublicKey, PublicKeyAlgorithm: "ssh-ed25519", PublicKeyComment: "me@host"}},
 		{"pub.pem", "-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PUBLIC KEY-----\n", CertSummary{FileType: FileTypePublicKey}},
 		{"odd.pub", "neither kind of public key\n", CertSummary{FileType: FileTypePublicKey}},
@@ -310,41 +313,57 @@ func TestDetails_ShowsTheCertificateText(t *testing.T) {
 	}
 }
 
+func TestLasts_AtTheEdges(t *testing.T) {
+	end := time.Date(2030, 1, 31, 12, 0, 0, 0, time.UTC)
+	const day = 24 * time.Hour
+	for _, tc := range []struct {
+		before time.Duration // how long before the end it is
+		days   int
+		want   bool
+	}{
+		{0, 0, true}, {-time.Second, 0, false}, {-time.Millisecond, 0, true}, {-day, 0, false},
+		{0, 1, false}, {day, 1, true}, {day - time.Second, 1, false}, {30 * day, 30, true}, {30*day - time.Second, 30, false}, {30 * day, 31, false},
+	} {
+		now := end.Add(-tc.before).In(time.FixedZone("far away", 14*60*60))
+		if got := lasts(end, now, tc.days); got != tc.want {
+			t.Errorf("%v before the end, %d days: got %v", tc.before, tc.days, got)
+		}
+	}
+}
+
 func TestExpiry(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
-	pemPath := write(t, dir, "c.pem", []byte("-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n"))
+	pemPath := write(t, dir, "c.pem", []byte("-----BEGIN CERTIFICATE-----\nMAA=\n-----END CERTIFICATE-----\n"))
 	derPath := write(t, dir, "c.der", []byte{0x30})
 
 	const layout = "Jan _2 15:04:05 2006 GMT"
 	in10Days := time.Now().UTC().Add(10*24*time.Hour + time.Hour).Truncate(time.Second)
 	twoDaysAgo := time.Now().UTC().Add(-2*24*time.Hour - time.Hour).Truncate(time.Second)
 
+	startdate := "notBefore=Jan  1 00:00:00 2020 GMT\n"
 	for _, tc := range []struct {
 		label, enddate string
 		wantDate       string
 		wantAt         time.Time
 		wantDays       int
+		wantValid      bool
 	}{
-		{"single-digit day", "notAfter=Feb  5 15:53:38 2031 GMT\n", "Feb  5 15:53:38 2031 GMT", time.Date(2031, 2, 5, 15, 53, 38, 0, time.UTC), -1},
-		{"double-digit day", "notAfter=Feb 15 15:53:38 2031 GMT\n", "Feb 15 15:53:38 2031 GMT", time.Date(2031, 2, 15, 15, 53, 38, 0, time.UTC), -1},
-		{"ten days and an hour away", "notAfter=" + in10Days.Format(layout), in10Days.Format(layout), in10Days, 10},
-		{"expired two days ago", "notAfter=" + twoDaysAgo.Format(layout), twoDaysAgo.Format(layout), twoDaysAgo, -2},
-		{"unreadable date", "notAfter=soon\n", "soon", time.Time{}, 0},
-		{"no date at all", "nothing useful\n", "", time.Time{}, 0},
+		{"single-digit day", "notAfter=Feb  5 15:53:38 2099 GMT\n", "Feb  5 15:53:38 2099 GMT", time.Date(2099, 2, 5, 15, 53, 38, 0, time.UTC), -1, true},
+		{"double-digit day", "notAfter=Feb 15 15:53:38 2099 GMT\n", "Feb 15 15:53:38 2099 GMT", time.Date(2099, 2, 15, 15, 53, 38, 0, time.UTC), -1, true},
+		{"ten days and an hour away", "notAfter=" + in10Days.Format(layout), in10Days.Format(layout), in10Days, 10, false},
+		{"expired two days ago", "notAfter=" + twoDaysAgo.Format(layout), twoDaysAgo.Format(layout), twoDaysAgo, -2, false},
 	} {
 		t.Run(tc.label, func(t *testing.T) {
-			exec := &scriptedExecutor{answer: func([]string) (string, string, error) {
-				return strings.TrimSuffix(tc.enddate, "\n") + "\nCertificate will not expire\n", "", nil
-			}}
+			exec := &scriptedExecutor{answer: func([]string) (string, string, error) { return startdate + tc.enddate, "", nil }}
 			got, err := NewEngine(exec).Expiry(ctx, pemPath, 30)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got.ExpiryDate != tc.wantDate || !got.ExpiresAt.Equal(tc.wantAt) || !got.Valid {
+			if got.ExpiryDate != tc.wantDate || !got.ExpiresAt.Equal(tc.wantAt) || got.Valid != tc.wantValid {
 				t.Errorf("got %+v", *got)
 			}
-			if !tc.wantAt.IsZero() && got.ExpiresAt.Location() != time.UTC {
+			if got.ExpiresAt.Location() != time.UTC {
 				t.Errorf("ExpiresAt is in %v, want UTC", got.ExpiresAt.Location())
 			}
 			if tc.wantDays != -1 && got.DaysLeft != tc.wantDays {
@@ -353,21 +372,36 @@ func TestExpiry(t *testing.T) {
 		})
 	}
 
-	t.Run("asks openssl once, about the requested window", func(t *testing.T) {
-		for path, inform := range map[string][]string{pemPath: nil, derPath: {"-inform", "DER"}} {
-			// openssl exits 1 when the certificate expires inside the window,
-			// having printed the date all the same.
-			exec := &scriptedExecutor{answer: func([]string) (string, string, error) {
-				return "notAfter=Feb  5 15:53:38 2031 GMT\nCertificate will expire\n", "", errExit
-			}}
-			got, err := NewEngine(exec).Expiry(ctx, path, 45)
-			if err != nil {
-				t.Fatal(err)
+	// Without both dates there is no answer.
+	for _, dates := range []string{startdate + "notAfter=soon\n", startdate, "notAfter=Feb  5 15:53:38 2099 GMT\n", ""} {
+		exec := &scriptedExecutor{answer: func([]string) (string, string, error) { return dates, "", nil }}
+		if got, err := NewEngine(exec).Expiry(ctx, pemPath, 0); err == nil {
+			t.Errorf("dates %q: got %+v", dates, got)
+		}
+	}
+
+	// A window that ends beyond the last year openssl can count to.
+	t.Run("very long windows", func(t *testing.T) {
+		for _, days := range []int{2_000_000, 2_914_000, 3_000_000, 106_751_991_167_301, math.MaxInt} {
+			for _, end := range []time.Time{twoDaysAgo, in10Days, time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC)} {
+				exec := &scriptedExecutor{answer: func([]string) (string, string, error) {
+					return startdate + "notAfter=" + end.Format(layout) + "\n", "", nil
+				}}
+				want := days == 2_000_000 && end.Year() == 9999
+				if got, err := NewEngine(exec).Expiry(ctx, pemPath, days); err != nil || got.Valid != want {
+					t.Errorf("%d days, ends %v: got %+v, %v", days, end, got, err)
+				}
 			}
-			if got.Valid || got.ExpiryDate != "Feb  5 15:53:38 2031 GMT" {
-				t.Errorf("%s: got %+v, want the date and not valid", path, *got)
+		}
+	})
+
+	t.Run("asks openssl once, about the chosen certificate", func(t *testing.T) {
+		for path, in := range map[string][]string{pemPath: nil, derPath: {"-in", derPath, "-inform", "DER"}} {
+			exec := &scriptedExecutor{answer: func([]string) (string, string, error) { return "", "", errExit }}
+			if _, err := NewEngine(exec).Expiry(ctx, path, 45); !errors.Is(err, errExit) {
+				t.Errorf("%s: got %v", path, err)
 			}
-			want := [][]string{slices.Concat([]string{"x509", "-in", path}, inform, []string{"-noout", "-enddate", "-checkend", "3888000"})}
+			want := [][]string{slices.Concat([]string{"x509"}, in, []string{"-noout", "-startdate", "-enddate"})}
 			if !slices.EqualFunc(exec.calls, want, slices.Equal[[]string]) {
 				t.Errorf("%s: openssl was run as %v, want %v", path, exec.calls, want)
 			}
@@ -483,7 +517,7 @@ func TestRSAModulus(t *testing.T) {
 
 func TestRSAModulus_ReportsWhatOpenSSLSaid(t *testing.T) {
 	ctx := context.Background()
-	path := write(t, t.TempDir(), "c.pem", []byte("-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n"))
+	path := write(t, t.TempDir(), "c.pem", []byte("-----BEGIN CERTIFICATE-----\nMAA=\n-----END CERTIFICATE-----\n"))
 	run := func(stdout, stderr string, err error) (string, error) {
 		exec := &scriptedExecutor{answer: func([]string) (string, string, error) { return stdout, stderr, err }}
 		return NewEngine(exec).RSAModulus(ctx, path)
@@ -806,12 +840,12 @@ func TestCombinePEM_KeepsEveryBlockReadable(t *testing.T) {
 			dir := t.TempDir()
 			certPath, keyPath := write(t, dir, "c.pem", tc.cert), write(t, dir, "k.pem", tc.key)
 			caPath := ""
-			// Joined with exactly one newline between parts, and nothing added at the end.
-			want := string(strip(tc.cert)) + "\n" + string(tc.key)
+			// Joined with exactly one newline after each part.
+			want := string(strip(tc.cert)) + "\n" + string(strip(tc.key)) + "\n"
 			wantTypes := []string{"CERTIFICATE", "EC PRIVATE KEY"}
 			if tc.withCA {
 				caPath = p.rootPath
-				want = string(strip(tc.cert)) + "\n" + string(strip(tc.key)) + "\n" + string(p.root.certPEM())
+				want += string(p.root.certPEM())
 				wantTypes = append(wantTypes, "CERTIFICATE")
 			}
 			dest := filepath.Join(dir, "combined.pem")
@@ -845,8 +879,9 @@ func TestCombinePEM_KeepsEveryBlockReadable(t *testing.T) {
 // process creates the destination in the window between the first check and
 // the commit.
 type racingExecutor struct {
-	dest    string
-	payload []byte
+	dest     string
+	payload  []byte
+	exported []byte // what the PFX was made of
 }
 
 func (r *racingExecutor) Run(ctx context.Context, args ...string) ([]byte, []byte, error) {
@@ -855,10 +890,17 @@ func (r *racingExecutor) Run(ctx context.Context, args ...string) ([]byte, []byt
 
 func (r *racingExecutor) RunWithExtraFiles(ctx context.Context, files []ExtraFile, args ...string) ([]byte, []byte, error) {
 	i := slices.Index(args, "-out")
-	if i < 0 {
+	if slices.Contains(args, "-nokeys") {
+		return r.exported, nil, nil
+	}
+	if slices.Contains(args, "-export") {
+		r.exported = files[len(files)-1].Data
+	}
+	mayHoldKey := slices.Contains(args, "-export") || slices.Contains(args, "-nocerts") || args[0] == "pkey" && !slices.Contains(args, "-pubout")
+	if i < 0 && !mayHoldKey {
 		return (&OSExecutor{}).RunWithExtraFiles(ctx, files, args...)
 	}
-	if r.payload != nil {
+	if r.payload != nil && i >= 0 {
 		if err := os.WriteFile(args[i+1], r.payload, 0o600); err != nil {
 			return nil, nil, err
 		}
@@ -867,6 +909,9 @@ func (r *racingExecutor) RunWithExtraFiles(ctx context.Context, files []ExtraFil
 		if err := os.WriteFile(r.dest, []byte("someone else's file"), 0o600); err != nil {
 			return nil, nil, err
 		}
+	}
+	if mayHoldKey {
+		return r.payload, nil, nil
 	}
 	return nil, nil, nil
 }
@@ -880,7 +925,7 @@ func TestConversions_LoseTheRaceForADestinationCleanly(t *testing.T) {
 	in := t.TempDir()
 	derKey := write(t, in, "key.der", []byte{0x30, 0x03, 0x02, 0x01, 0x00})
 	// Certificates crypto/x509 rejects, so the conversion goes to openssl.
-	oddPEM := write(t, in, "odd.pem", []byte("-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n"))
+	oddPEM := write(t, in, "odd.pem", []byte("-----BEGIN CERTIFICATE-----\nMAA=\n-----END CERTIFICATE-----\n"))
 	oddDER := write(t, in, "odd.der", []byte{0x30, 0x03, 0x02, 0x01, 0x00})
 
 	ops := map[string]func(eng *Engine, dest string) error{
@@ -998,31 +1043,36 @@ func TestVerifyChain(t *testing.T) {
 		valid                 bool
 		details               string
 	}{
-		{"ok", "leaf.pem: OK\n", "", nil, true, ""},
-		{"OK printed but openssl failed", "leaf.pem: OK\n", "", errExit, false, ""},
-		{"no verdict", "", "", nil, false, ""},
-		{"expired", "", "error 10 at 0 depth lookup: certificate has expired\n", errExit, false, "Certificate or CA has expired"},
-		{"expired, older wording", "", "Certificate Expire date passed\n", errExit, false, "Certificate or CA has expired"},
-		{"unknown issuer", "", "unable to get local issuer certificate\n", errExit, false, "Certificate issuer not found in CA bundle"},
-		{"self-signed", "", "self-signed certificate\n", errExit, false, "Certificate is self-signed"},
-		{"self signed, older wording", "", "self signed certificate in chain\n", errExit, false, "Certificate is self-signed"},
-		{"signed alone is not self-signed", "", "unsigned attribute\n", errExit, false, ""},
-		{"self alone is not self-signed", "", "the file itself is unreadable\n", errExit, false, ""},
-		{"everything at once", "self-signed\n", "unable to get local issuer; expired\n", errExit, false,
+		{"ok", "stdin: OK\n", "", nil, true, ""},
+		{"OK printed but openssl failed", "stdin: OK\n", "", errExit, false, ""},
+		{"OK about something else", "stdin2: OK\nx stdin: OK\nstdin: OK?\n", "", nil, false, ""},
+		{"expired", "", "stdin: CN = x\nerror 10 at 0 depth lookup: certificate has expired\n", errExit, false, "Certificate or CA has expired"},
+		{"expired, older wording", "", "stdin: Certificate Expire date passed\n", errExit, false, "Certificate or CA has expired"},
+		{"unknown issuer", "", "stdin: unable to get local issuer certificate\n", errExit, false, "Certificate issuer not found in CA bundle"},
+		{"self-signed", "", "stdin: self-signed certificate\n", errExit, false, "Certificate is self-signed"},
+		{"self signed, older wording", "", "stdin: self signed certificate in chain\n", errExit, false, "Certificate is self-signed"},
+		{"signed alone is not self-signed", "", "stdin: unsigned attribute\n", errExit, false, ""},
+		{"self alone is not self-signed", "", "stdin: the file itself is unreadable\n", errExit, false, ""},
+		{"everything at once", "stdin: self-signed\n", "unable to get local issuer; expired\n", errExit, false,
 			"Certificate or CA has expired; Certificate issuer not found in CA bundle; Certificate is self-signed"},
 	} {
 		t.Run(tc.label, func(t *testing.T) {
 			exec := &scriptedExecutor{answer: func([]string) (string, string, error) { return tc.stdout, tc.stderr, tc.err }}
-			got, err := NewEngine(exec).VerifyChain(ctx, "leaf.pem", "ca.pem")
+			dir := t.TempDir()
+			certPath, caPath := write(t, dir, "leaf.pem", []byte(fakeCertPEM)), write(t, dir, "ca.pem", []byte(fakeCertPEM+fakeCertPEM))
+			got, err := NewEngine(exec).VerifyChain(ctx, certPath, caPath)
 			if err != nil {
 				t.Fatal(err)
 			}
-			want := VerifyResult{Valid: tc.valid, Details: tc.details, Output: strings.TrimSpace(tc.stdout + tc.stderr)}
+			want := VerifyResult{Valid: tc.valid, Details: tc.details, Output: strings.ReplaceAll(strings.TrimSpace(tc.stdout+tc.stderr), "stdin: ", certPath+": ")}
 			if *got != want {
 				t.Errorf("got %+v, want %+v", *got, want)
 			}
-			if !slices.Equal(exec.calls[0], []string{"verify", "-CAfile", "ca.pem", "leaf.pem"}) {
-				t.Errorf("ran openssl %v", exec.calls[0])
+			if call := exec.calls[0]; !slices.Equal(call, []string{"verify", "-CAfile", caPath}) {
+				t.Fatalf("ran openssl %v", call)
+			}
+			if files := exec.files[0]; len(files) != 1 || !files[0].Stdin || string(files[0].Data) != fakeCertPEM {
+				t.Errorf("gave openssl %v", files)
 			}
 		})
 	}
@@ -1037,6 +1087,8 @@ func TestMatchKeyToCert_ComparesThePublicKeysOnly(t *testing.T) {
 		// outside the block are not part of the key.
 		keyAOddlyWrapped = "read EC key\r\n-----BEGIN PUBLIC KEY-----\r\n  AA\r\n\r\nAABB\r\nBB\r\n-----END PUBLIC KEY-----\r\nwriting EC key\r\n"
 	)
+	dir := t.TempDir()
+	certPath, keyPath := write(t, dir, "c.pem", []byte(fakeCertPEM)), write(t, dir, "k.pem", []byte(unencryptedKey))
 	match := func(certOut, keyOut string) (*MatchResult, error) {
 		exec := &scriptedExecutor{answer: func(args []string) (string, string, error) {
 			if args[0] == "x509" {
@@ -1044,7 +1096,7 @@ func TestMatchKeyToCert_ComparesThePublicKeysOnly(t *testing.T) {
 			}
 			return keyOut, "", nil
 		}}
-		return NewEngine(exec).MatchKeyToCert(ctx, "c.pem", "k.pem", "")
+		return NewEngine(exec).MatchKeyToCert(ctx, certPath, keyPath, "")
 	}
 
 	for label, tc := range map[string]struct {
@@ -1084,7 +1136,7 @@ func TestMatchKeyToCert_ComparesThePublicKeysOnly(t *testing.T) {
 					}
 					return keyA, "", nil
 				}}
-				_, err := NewEngine(exec).MatchKeyToCert(ctx, "c.pem", "k.pem", "")
+				_, err := NewEngine(exec).MatchKeyToCert(ctx, certPath, keyPath, "")
 				if stderr == "" && !errors.Is(err, errExit) {
 					t.Errorf("%s, silent: got %v", failAt, err)
 				}
@@ -1291,8 +1343,7 @@ func TestFromPFX_AsksForLegacyOnceItKnows(t *testing.T) {
 	}
 }
 
-// FromPFX reads the certificate from openssl's stdout and has openssl write
-// the rest. Every file must be what openssl writes when given -out for each.
+// FromPFX reads everything from openssl's stdout and writes the files. Every file must be what openssl writes when given -out for each.
 func TestFromPFX_FilesAreWhatOpenSSLWrites(t *testing.T) {
 	ctx := context.Background()
 	real := &OSExecutor{}

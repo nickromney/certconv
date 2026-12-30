@@ -2,7 +2,6 @@ package cert
 
 import (
 	"context"
-	"errors"
 	"os"
 	"slices"
 	"testing"
@@ -40,21 +39,11 @@ func (p previewFakeExec) RunWithExtraFiles(ctx context.Context, _ []ExtraFile, a
 		return nil, nil, nil
 
 	case "pkcs12":
-		// PFXBytes: pkcs12 -export -out <path> ...
-		out := ""
-		for i := 0; i < len(args)-1; i++ {
-			if args[i] == "-out" {
-				out = args[i+1]
-				break
-			}
+		if slices.Contains(args, "-nokeys") { // the count of what the PFX holds
+			return []byte(fakeCertPEM), nil, nil
 		}
-		if out == "" {
-			return nil, []byte("missing -out"), errors.New("exit status 1")
-		}
-		if err := os.WriteFile(out, []byte("PFXBYTES"), 0o600); err != nil {
-			return nil, []byte(err.Error()), err
-		}
-		return nil, nil, nil
+		// PFXBytes: pkcs12 -export ...
+		return []byte("PFXBYTES"), nil, nil
 	}
 
 	return nil, nil, nil
@@ -63,7 +52,7 @@ func (p previewFakeExec) RunWithExtraFiles(ctx context.Context, _ []ExtraFile, a
 func TestEngine_CertDER_Preview(t *testing.T) {
 	// CertDER validates PEM cert via marker scan, so create a minimal marker file.
 	f := t.TempDir() + "/cert.pem"
-	if err := os.WriteFile(f, []byte("-----BEGIN CERTIFICATE-----\nAAA\n-----END CERTIFICATE-----\n"), 0o644); err != nil {
+	if err := os.WriteFile(f, []byte("-----BEGIN CERTIFICATE-----\nMAA=\n-----END CERTIFICATE-----\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -81,10 +70,10 @@ func TestEngine_PFXBytes_Preview(t *testing.T) {
 	dir := t.TempDir()
 	certPath := dir + "/cert.pem"
 	keyPath := dir + "/key.pem"
-	if err := os.WriteFile(certPath, []byte("-----BEGIN CERTIFICATE-----\nAAA\n-----END CERTIFICATE-----\n"), 0o644); err != nil {
+	if err := os.WriteFile(certPath, []byte("-----BEGIN CERTIFICATE-----\nMAA=\n-----END CERTIFICATE-----\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(keyPath, []byte("-----BEGIN PRIVATE KEY-----\nAAA\n-----END PRIVATE KEY-----\n"), 0o600); err != nil {
+	if err := os.WriteFile(keyPath, []byte("-----BEGIN PRIVATE KEY-----\nMAA=\n-----END PRIVATE KEY-----\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 

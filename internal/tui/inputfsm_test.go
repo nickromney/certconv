@@ -1,10 +1,18 @@
 package tui
 
 import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"fmt"
+	"math/big"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/nickromney/certconv/internal/cert"
@@ -180,5 +188,54 @@ func TestProcessInputResult_ReportsEachCheck(t *testing.T) {
 				t.Fatal("expected details")
 			}
 		})
+	}
+}
+
+// A password typed or pasted with characters outside ASCII is taken whole, and
+// backspace removes one character of it.
+func TestInput_AcceptsEveryCharacter(t *testing.T) {
+	m := Model{}
+	m.input.begin("password", "Password: ", "noop")
+	send := func(k tea.KeyMsg) {
+		next, _ := m.handleInputKey(k)
+		m = next.(Model)
+	}
+	send(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("pä")})
+	send(tea.KeyMsg{Type: tea.KeySpace, Runes: []rune(" ")})
+	send(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("pasted€\n"), Paste: true})
+	if want := "pä pasted€"; m.input.value != want {
+		t.Fatalf("got %q, want %q", m.input.value, want)
+	}
+	if out := m.renderInput(); strings.Count(out, "*") != 10 {
+		t.Errorf("expected 10 asterisks, got %q", out)
+	}
+	send(tea.KeyMsg{Type: tea.KeyBackspace})
+	if want := "pä pasted"; m.input.value != want {
+		t.Errorf("after backspace: got %q, want %q", m.input.value, want)
+	}
+	send(tea.KeyMsg{Type: tea.KeyLeft})
+	send(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("x"), Alt: true})
+	if want := "pä pasted"; m.input.value != want {
+		t.Errorf("a key that is not text changed the value to %q", m.input.value)
+	}
+}
+
+func TestExpiryCheck_NotYetValid(t *testing.T) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), NotBefore: time.Now().Add(48 * time.Hour), NotAfter: time.Now().Add(9999 * time.Hour)}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "later.der")
+	if err := os.WriteFile(path, der, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m := Model{engine: cert.NewDefaultEngine(), selectedFile: path}
+	if got := fmt.Sprintf("%+v", m.expiryCmd(30)()); !strings.Contains(got, "Not valid yet") {
+		t.Errorf("got %s", got)
 	}
 }

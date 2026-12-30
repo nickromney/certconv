@@ -225,11 +225,10 @@ func TestNothingGeneratesKeysOrCertificates(t *testing.T) {
 // other door, a new write that goes around writeFileExclusive and
 // commitTempFile.
 func TestNoWriteCanReplaceAnExistingFile(t *testing.T) {
-	// os.WriteFile truncates an existing file. These two functions write only
-	// to a path they have just created themselves.
+	// os.WriteFile truncates an existing file. This function writes only
+	// to a path it was given empty.
 	writeFileAllowed := map[string]string{
 		"internal/cert/convert.go:fillTempFile": "writes the temp file its caller made with newTempPath",
-		"internal/cert/certs.go:viaPEMFile":     "writes inside a directory viaTempDir made with os.MkdirTemp",
 	}
 	used := map[string]bool{}
 

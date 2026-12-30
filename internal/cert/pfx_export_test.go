@@ -16,19 +16,18 @@ type exportRecorder struct {
 	OSExecutor
 	stderr  string // with a failure, what openssl says about it
 	fail    bool
-	args    []string // with the -out value replaced, as it is a temp path
+	args    []string
 	secrets []string
-	out     string
 }
 
 func (r *exportRecorder) RunWithExtraFiles(ctx context.Context, files []ExtraFile, args ...string) ([]byte, []byte, error) {
-	i := slices.Index(args, "-out")
-	if args[0] != "pkcs12" || i < 0 {
+	if args[0] != "pkcs12" {
 		return r.OSExecutor.RunWithExtraFiles(ctx, files, args...)
 	}
-	r.out = args[i+1]
+	if slices.Contains(args, "-nokeys") { // the count of what the PFX holds
+		return []byte(r.secrets[2]), nil, nil
+	}
 	r.args = slices.Clone(args)
-	r.args[i+1] = "TEMP"
 	r.secrets = nil
 	for _, f := range files {
 		r.secrets = append(r.secrets, string(f.Data))
@@ -36,7 +35,7 @@ func (r *exportRecorder) RunWithExtraFiles(ctx context.Context, files []ExtraFil
 	if r.fail {
 		return nil, []byte(r.stderr), errExit
 	}
-	return nil, nil, os.WriteFile(r.out, []byte("a PFX"), 0o600)
+	return []byte("a PFX"), nil, nil
 }
 
 // The TUI preview is only worth showing if it is the file to-pfx would write.
@@ -44,11 +43,11 @@ func TestPFXExport_PreviewAndConversionRunTheSameCommand(t *testing.T) {
 	ctx := context.Background()
 	p := newPKI(t)
 	for _, caPath := range []string{"", p.rootPath} {
-		want := []string{"pkcs12", "-export", "-out", "TEMP", "-inkey", p.keyPath, "-in", p.leafPath, "-passin", "fd:3"}
+		want := []string{"pkcs12", "-export", "-passin", "fd:3", "-passout", "fd:4"}
+		stdin := string(p.leaf.keyPEM(t)) + string(p.leaf.certPEM())
 		if caPath != "" {
-			want = append(want, "-certfile", caPath)
+			stdin += string(p.root.certPEM())
 		}
-		want = append(want, "-passout", "fd:4")
 
 		toFile := &exportRecorder{}
 		dir := t.TempDir()
@@ -56,11 +55,11 @@ func TestPFXExport_PreviewAndConversionRunTheSameCommand(t *testing.T) {
 		if err := NewEngine(toFile).ToPFX(ctx, p.leafPath, p.keyPath, dest, "export pw", caPath, "key pw"); err != nil {
 			t.Fatal(err)
 		}
-		if got := []string{"key pw", "export pw"}; !slices.Equal(toFile.args, want) || !slices.Equal(toFile.secrets, got) {
+		if got := []string{"key pw", "export pw", stdin}; !slices.Equal(toFile.args, want) || !slices.Equal(toFile.secrets, got) {
 			t.Errorf("ToPFX ran %q with secrets %q", toFile.args, toFile.secrets)
 		}
-		if filepath.Dir(toFile.out) != dir {
-			t.Errorf("ToPFX staged %s, which may not be on the output's filesystem", toFile.out)
+		if data, err := os.ReadFile(dest); err != nil || string(data) != "a PFX" {
+			t.Errorf("ToPFX wrote %q, %v", data, err)
 		}
 		info, err := os.Stat(dest)
 		if err != nil {
@@ -78,11 +77,8 @@ func TestPFXExport_PreviewAndConversionRunTheSameCommand(t *testing.T) {
 		if err != nil || string(got) != "a PFX" {
 			t.Fatalf("PFXBytes: got %q, %v", got, err)
 		}
-		if !slices.Equal(preview.args, want) || !slices.Equal(preview.secrets, []string{"", "export pw"}) {
+		if !slices.Equal(preview.args, want) || !slices.Equal(preview.secrets, []string{"", "export pw", stdin}) {
 			t.Errorf("PFXBytes ran %q with secrets %q", preview.args, preview.secrets)
-		}
-		if _, err := os.Stat(preview.out); !os.IsNotExist(err) {
-			t.Errorf("PFXBytes left %s behind", preview.out)
 		}
 	}
 }
@@ -102,7 +98,7 @@ func TestToPFX_ProblemsAreReportedInOrder(t *testing.T) {
 		{"key before output", p.leafPath, p.leafPath, existing, "not a PEM private key"},
 		{"output before match", p.leafPath, other.keyPath, existing, "output already exists"},
 		{"match before output directory", p.leafPath, other.keyPath, noDir, "private key does NOT match certificate"},
-		{"output directory", p.leafPath, p.keyPath, noDir, "create PFX temp file: "},
+		{"output directory", p.leafPath, p.keyPath, noDir, "create temp output: "},
 	} {
 		t.Run(tc.label, func(t *testing.T) {
 			exec := &exportRecorder{}
@@ -110,7 +106,7 @@ func TestToPFX_ProblemsAreReportedInOrder(t *testing.T) {
 			if err == nil || !strings.HasPrefix(err.Error(), tc.want) {
 				t.Errorf("got %v, want %q", err, tc.want)
 			}
-			if exec.args != nil {
+			if exec.args != nil && tc.label != "output directory" {
 				t.Error("the export ran")
 			}
 		})
@@ -145,9 +141,6 @@ func TestPFXExport_FailureIsReportedAndLeavesNothing(t *testing.T) {
 			}
 			if tc.stderr == "" && !errors.Is(err, errExit) {
 				t.Errorf("PFXBytes: %v does not wrap the exit error", err)
-			}
-			if _, err := os.Stat(exec.out); !os.IsNotExist(err) {
-				t.Errorf("PFXBytes left %s behind", exec.out)
 			}
 		})
 	}

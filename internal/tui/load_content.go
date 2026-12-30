@@ -4,7 +4,6 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -13,7 +12,7 @@ import (
 )
 
 func loadRawView(in viewInputs) (viewBody, error) {
-	data, err := os.ReadFile(in.path)
+	data, err := cert.ReadInput(in.path)
 	if err != nil {
 		return viewBody{}, err
 	}
@@ -166,7 +165,7 @@ func loadModulusView(in viewInputs) (viewBody, error) {
 }
 
 func loadOneLineView(in viewInputs) (viewBody, error) {
-	data, err := os.ReadFile(in.path)
+	data, err := cert.ReadInput(in.path)
 	if err != nil {
 		return viewBody{}, err
 	}
@@ -195,7 +194,7 @@ func loadOneLineView(in viewInputs) (viewBody, error) {
 }
 
 func loadBase64View(in viewInputs) (viewBody, error) {
-	data, err := os.ReadFile(in.path)
+	data, err := cert.ReadInput(in.path)
 	if err != nil {
 		return viewBody{}, err
 	}

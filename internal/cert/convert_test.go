@@ -42,10 +42,10 @@ func TestToPFX_AndFromPFX(t *testing.T) {
 	}
 
 	// Verify extracted cert is valid PEM
-	if err := ValidatePEMCert(result.CertFile); err != nil {
+	if err := validatePEMCert(result.CertFile); err != nil {
 		t.Errorf("extracted cert not valid PEM: %v", err)
 	}
-	if err := ValidatePEMKey(result.KeyFile); err != nil {
+	if err := validatePEMKey(result.KeyFile); err != nil {
 		t.Errorf("extracted key not valid PEM: %v", err)
 	}
 }
@@ -131,7 +131,7 @@ func TestToDER_AndFromDER(t *testing.T) {
 		t.Fatalf("FromDER() error = %v", err)
 	}
 
-	if err := ValidatePEMCert(pemPath); err != nil {
+	if err := validatePEMCert(pemPath); err != nil {
 		t.Errorf("converted PEM not valid: %v", err)
 	}
 }
