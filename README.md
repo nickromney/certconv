@@ -57,20 +57,25 @@ Download the binary for your platform from [GitHub Releases](https://github.com/
 | Linux ARM64 | `certconv-linux-arm64` |
 | Windows x86_64 | `certconv-windows-amd64.exe` |
 
-Then rename and install:
+Download `checksums.txt` from the same release too. Check the binary against it,
+then move it into your own `~/.local/bin`, which has to be on your `PATH`:
 
 ```bash
-chmod +x certconv-*
-sudo mv certconv-<os>-<arch> /usr/local/bin/certconv
+shasum -a 256 --check --ignore-missing checksums.txt   # must say OK
+mkdir -p ~/.local/bin
+install -m 0755 certconv-<os>-<arch> ~/.local/bin/certconv
 ```
+
+Earlier instructions used `/usr/local/bin`. Remove that copy, or your shell may keep
+running it: `sudo rm /usr/local/bin/certconv`.
 
 #### macOS Gatekeeper note
 
 Binaries downloaded via a browser are flagged by macOS and blocked on first run.
-Remove the quarantine attribute before (or after) moving the binary:
+Once the checksum matches, remove the quarantine attribute from that one file:
 
 ```bash
-xattr -d com.apple.quarantine certconv
+xattr -d com.apple.quarantine ~/.local/bin/certconv
 ```
 
 Alternatively, right-click the binary in Finder and choose **Open**, then confirm.
@@ -88,9 +93,15 @@ make build
 # Build
 make docker
 
-# Use
-docker run --rm -v "$PWD:/certs" certconv:dev show /certs/example.pem
+# Read: the folder is mounted read-only
+docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/certs:ro" certconv:dev show /certs/example.pem
+
+# Write a new file into the folder
+docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/certs" certconv:dev to-der /certs/example.pem /certs/example.der
 ```
+
+The image does not run as root. `--user` makes it act as you, so that it can read
+files only you can read, and what it writes is yours.
 
 The image uses Alpine's openssl. `make docker-smoke` builds the image and then
 inspects and converts PEM, DER, modern PFX and legacy PFX files inside it. It

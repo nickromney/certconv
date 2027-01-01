@@ -61,3 +61,28 @@ func TestReleaseWorkflowPinsActionsByCommit(t *testing.T) {
 		}
 	}
 }
+
+// certconv needs no rights beyond the user's own: the image does not run as
+// root, and the install steps check the download and stay in the home folder.
+func TestInstallAndImageNeedNoRoot(t *testing.T) {
+	stages := strings.Split(repoFile(t, "Dockerfile"), "\nFROM ")
+	if !regexp.MustCompile(`(?m)^USER [1-9]\d*:[1-9]\d*$`).MatchString(stages[len(stages)-1]) {
+		t.Error("the image runs as root: its last stage sets no numeric USER")
+	}
+
+	_, install, _ := strings.Cut(repoFile(t, "README.md"), "\n## Install\n")
+	install, _, _ = strings.Cut(install, "\n## ")
+	if regexp.MustCompile(`(?m)^sudo `).MatchString(install) {
+		t.Error("an install step uses sudo")
+	}
+	check := strings.Index(install, "--check --ignore-missing checksums.txt")
+	trust := strings.Index(install, "xattr -d com.apple.quarantine")
+	if check < 0 || trust < check {
+		t.Error("the quarantine flag comes off before the checksum is checked")
+	}
+	for line := range strings.Lines(install) {
+		if strings.Contains(line, "docker run") && strings.Contains(line, " show ") && !strings.Contains(line, ":ro\"") {
+			t.Errorf("reading mounts the folder writable: %s", line)
+		}
+	}
+}
