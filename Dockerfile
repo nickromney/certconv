@@ -21,4 +21,7 @@ RUN apk add --no-cache openssl ca-certificates
 
 COPY --from=builder /certconv /usr/local/bin/certconv
 
+# Not root. To read or write files of your own in a mounted folder, pass --user.
+USER 65532:65532
+
 ENTRYPOINT ["certconv"]

@@ -13,6 +13,7 @@ certconv_candidates() {
     "$HOME/Developer/certconv/bin/certconv" \
     "$repo_root/bin/certconv" \
     "$HOME/go/bin/certconv" \
+    "$HOME/.local/bin/certconv" \
     "/opt/homebrew/bin/certconv" \
     "/usr/local/bin/certconv"
   do
